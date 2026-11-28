@@ -278,6 +278,7 @@ fn cmd_shader_check(
     out: Option<&str>,
     time: f32,
     bench: Option<u32>,
+    mouse: &str,
 ) {
     let src = match (path, builtin) {
         (_, Some(name)) => match shader::builtin_source(name) {
@@ -325,7 +326,14 @@ fn cmd_shader_check(
         return;
     }
 
-    match shader::check_with_pixels(&src, w, h, time) {
+    let mouse = match mouse.split_once(',').map(|(x, y)| (x.trim().parse::<f32>(), y.trim().parse::<f32>())) {
+        Some((Ok(x), Ok(y))) => [x, y],
+        _ => {
+            println!("error: bad mouse '{mouse}', expected X,Y");
+            return;
+        }
+    };
+    match shader::check_with_pixels(&src, w, h, time, mouse) {
         Ok((msg, px)) => {
             println!("{msg}");
             if let Some(out) = out {
@@ -618,6 +626,9 @@ enum Commands {
         /// Render this many frames and report the GPU time each one took
         #[arg(long)]
         bench: Option<u32>,
+        /// Where the pointer is, as X,Y fractions of the frame from the bottom left
+        #[arg(long, default_value = "0.5,0.5")]
+        mouse: String,
     },
     /// Internal: shader wallpaper worker
     #[command(name = "run-shader", hide = true)]
@@ -654,8 +665,8 @@ fn main() {
         Commands::SetShader { path, hide_icons } => cmd_set_shader(&path, hide_icons),
         Commands::SetBuiltin { name, hide_icons } => cmd_set_builtin(&name, hide_icons),
         Commands::Shaders => cmd_shaders(),
-        Commands::ShaderCheck { path, builtin, size, ascii, out, time, bench } => {
-            cmd_shader_check(path.as_deref(), builtin.as_deref(), &size, ascii, out.as_deref(), time, bench)
+        Commands::ShaderCheck { path, builtin, size, ascii, out, time, bench, mouse } => {
+            cmd_shader_check(path.as_deref(), builtin.as_deref(), &size, ascii, out.as_deref(), time, bench, &mouse)
         }
         Commands::RunShader { path, hide_icons } => cmd_run_shader(&path, hide_icons),
         Commands::RunBuiltin { name, hide_icons } => cmd_run_builtin(&name, hide_icons),

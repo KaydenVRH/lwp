@@ -4,7 +4,9 @@
 //! each screen gets a `CAMetalLayer` that a background thread draws a fragment
 //! shader into every frame.  The shader sees the ShaderToy-style uniforms
 //! `iTime` / `iResolution` / `iFrame` (named `time`, `resolution`, `frame`
-//! here), so procedural backgrounds need no video file at all.
+//! here), so procedural backgrounds need no video file at all.  `mouse` is the
+//! pointer in the drawable's pixels, origin bottom-left like `in.uv`; on a
+//! display the pointer isn't on it lies off the frame.
 
 use std::ffi::c_void;
 use std::sync::atomic::Ordering;
@@ -1348,12 +1350,76 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
 ];
 
 pub fn builtin_source(name: &str) -> Option<&'static str> {
+    if name == "arcane-chroma" {
+        return Some(arcane_chroma());
+    }
     BUILTINS.iter().find(|(n, _)| *n == name).map(|(_, s)| *s)
 }
 
 pub fn builtin_names() -> Vec<&'static str> {
-    BUILTINS.iter().map(|(n, _)| *n).collect()
+    let mut names: Vec<_> = BUILTINS.iter().map(|(n, _)| *n).collect();
+    names.push("arcane-chroma");
+    names
 }
+
+/// Arcane Chroma: the Arcane astrolabe drawn as is, then turned through the
+/// spectrum. The hue wheels round the sigil, so its rings run through the
+/// rainbow, and the pointer steers it: across the screen it turns every colour
+/// at once, up and down the screen it twists the wheel into a spiral. A prism
+/// of light follows the pointer over the desktop.
+fn arcane_chroma() -> &'static str {
+    static SOURCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SOURCE.get_or_init(|| {
+        let arcane = BUILTINS.iter().find(|(n, _)| *n == "arcane").map(|(_, s)| *s).unwrap();
+        let entry = "fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])";
+        assert_eq!(arcane.matches(entry).count(), 1);
+        arcane.replace(entry, "static float4 arcane_main(VOut in, constant Uniforms &u)") + CHROMA
+    })
+}
+
+const CHROMA: &str = r#"
+// Turn a colour about the grey axis: a hue shift that keeps its brightness.
+static float3 hue_turn(float3 c, float a) {
+    const float3 k = float3(0.57735);
+    float ca = cos(a);
+    return c * ca + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - ca);
+}
+
+// How far the hue is turned at uv: once round the spectrum about the sigil (at
+// E, as in Arcane), turned by the pointer's x and twisted into a spiral, one
+// way or the other, by its height. Whole turns only, so the wheel has no seam.
+static float chroma_turn(float2 uv, float2 m, float aspect) {
+    float2 q = (uv - 0.5) * float2(aspect, 1.0) * 2.0 - float2(aspect * 0.40, 0.02);
+    float twist = (clamp(m.y, 0.0, 1.0) - 0.5) * 1.4;
+    return 6.2831853 * (m.x + twist * length(q)) + atan2(q.y, q.x);
+}
+
+fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]]) {
+    float2 res = u.resolution;
+    float aspect = res.x / max(res.y, 1.0);
+    float2 m = u.mouse / max(res, float2(1.0));
+    float3 col = arcane_main(in, u).rgb;
+
+    col = max(hue_turn(col, chroma_turn(in.uv, m, aspect)), 0.0);
+    // richer than Arcane's violets: push the colours away from grey
+    float grey = dot(col, float3(0.299, 0.587, 0.114));
+    col = max(mix(float3(grey), col, 1.45), 0.0);
+
+    // the prism: a soft halo round the pointer, in the colour under it, with
+    // a faint fringe of the rest of the spectrum
+    float2 d = (in.uv - m) * float2(aspect, 1.0);
+    float r = length(d);
+    if (r < 0.45) {
+        float a = chroma_turn(m, m, aspect);
+        float3 tint = max(hue_turn(float3(0.71, 0.42, 1.00), a), 0.0);
+        col += tint * 0.09 * exp(-r * 8.0);
+        float ring = exp(-pow((r - 0.16) * 30.0, 2.0));
+        float3 fringe = max(hue_turn(float3(0.71, 0.42, 1.00), a + atan2(d.y, d.x) * 2.0), 0.0);
+        col += fringe * ring * 0.05;
+    }
+    return float4(col, 1.0);
+}
+"#;
 
 // ---- pipeline -------------------------------------------------------------
 
@@ -1437,7 +1503,7 @@ unsafe fn encode_frame(
 /// Render exactly one frame offscreen and report what came back, so a shader
 /// can be verified without looking at the screen.
 pub fn check(source: &str, width: u32, height: u32) -> Result<String, String> {
-    let (msg, _buf) = check_with_pixels(source, width, height, 1.0)?;
+    let (msg, _buf) = check_with_pixels(source, width, height, 1.0, [0.5, 0.5])?;
     Ok(msg)
 }
 
@@ -1466,7 +1532,7 @@ pub fn bench(source: &str, width: u32, height: u32, frames: u32) -> Result<(f64,
                 resolution: [width as f32, height as f32],
                 time: 5.0 + i as f32 / 30.0,
                 frame: i as f32,
-                mouse: [0.0, 0.0],
+                mouse: [width as f32 * 0.5, height as f32 * 0.5],
             };
             let cb = encode_frame(&gpu, &texture, &uniforms)?;
             cb.commit();
@@ -1483,11 +1549,13 @@ pub fn bench(source: &str, width: u32, height: u32, frames: u32) -> Result<(f64,
 }
 
 /// Same as `check`, plus the raw BGRA pixels so a caller can look at the frame.
+/// `mouse` puts the pointer as a fraction of the frame, from the bottom left.
 pub fn check_with_pixels(
     source: &str,
     width: u32,
     height: u32,
     time: f32,
+    mouse: [f32; 2],
 ) -> Result<(String, Vec<u8>), String> {
     let gpu = build_gpu(source)?;
     unsafe {
@@ -1508,7 +1576,7 @@ pub fn check_with_pixels(
             resolution: [width as f32, height as f32],
             time,
             frame: 1.0,
-            mouse: [0.0, 0.0],
+            mouse: [mouse[0] * width as f32, mouse[1] * height as f32],
         };
         let cb = encode_frame(&gpu, &texture, &uniforms)?;
         cb.commit();
@@ -1615,6 +1683,8 @@ struct ScreenWindow {
     window: Retained<NSWindow>,
     layer: LayerRef,
     size: [f64; 2],
+    /// Where the display sits, in points from the bottom left of the main one.
+    frame: NSRect,
 }
 
 unsafe fn create_window(mtm: MainThreadMarker, frame: NSRect, gpu: &Gpu) -> ScreenWindow {
@@ -1673,10 +1743,57 @@ unsafe fn create_window(mtm: MainThreadMarker, frame: NSRect, gpu: &Gpu) -> Scre
         window: win,
         layer: LayerRef(layer),
         size: [drawable.width, drawable.height],
+        frame,
     }
 }
 
-fn spawn_renderer(gpu: Arc<Gpu>, layer: LayerRef, size: [f64; 2]) {
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CGPoint {
+    x: f64,
+    y: f64,
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGEventCreate(source: *const c_void) -> *mut c_void;
+    fn CGEventGetLocation(event: *mut c_void) -> CGPoint;
+    fn CFRelease(cf: *const c_void);
+}
+
+/// The pointer in global points, origin top left of the main display. Read
+/// through Core Graphics, which is safe off the main thread (and needs no
+/// permission, unlike watching mouse events).
+fn pointer() -> Option<CGPoint> {
+    unsafe {
+        let event = CGEventCreate(std::ptr::null());
+        if event.is_null() {
+            return None;
+        }
+        let at = CGEventGetLocation(event);
+        CFRelease(event);
+        Some(at)
+    }
+}
+
+/// Where the pointer falls on a display, in its drawable's pixels from the
+/// bottom left. `main_height` flips Core Graphics' top-left points into
+/// AppKit's bottom-left ones.
+struct PointerMap {
+    frame: NSRect,
+    main_height: f64,
+    scale: [f64; 2],
+}
+
+impl PointerMap {
+    fn locate(&self, at: CGPoint) -> [f32; 2] {
+        let x = at.x - self.frame.origin.x;
+        let y = self.main_height - at.y - self.frame.origin.y;
+        [(x * self.scale[0]) as f32, (y * self.scale[1]) as f32]
+    }
+}
+
+fn spawn_renderer(gpu: Arc<Gpu>, layer: LayerRef, size: [f64; 2], map: PointerMap) {
     thread::spawn(move || {
         let layer = layer.get();
         let start = Instant::now();
@@ -1691,6 +1808,9 @@ fn spawn_renderer(gpu: Arc<Gpu>, layer: LayerRef, size: [f64; 2]) {
             .unwrap_or(30.0);
         let period = std::time::Duration::from_secs_f64(1.0 / fps);
         let mut next = Instant::now();
+        // The pointer the shader sees eases after the real one, so a flick of
+        // the mouse sweeps the colours instead of jumping them.
+        let mut mouse = pointer().map(|at| map.locate(at)).unwrap_or([res[0] * 0.5, res[1] * 0.5]);
 
         while !SHOULD_QUIT.load(Ordering::SeqCst) {
             let now = Instant::now();
@@ -1704,11 +1824,17 @@ fn spawn_renderer(gpu: Arc<Gpu>, layer: LayerRef, size: [f64; 2]) {
                     continue;
                 };
                 let texture = drawable.texture();
+                if let Some(at) = pointer() {
+                    let target = map.locate(at);
+                    let ease = (6.0 / fps as f32).min(1.0);
+                    mouse[0] += (target[0] - mouse[0]) * ease;
+                    mouse[1] += (target[1] - mouse[1]) * ease;
+                }
                 let uniforms = Uniforms {
                     resolution: res,
                     time: start.elapsed().as_secs_f32(),
                     frame: frame as f32,
-                    mouse: [0.0, 0.0],
+                    mouse,
                 };
                 match encode_frame(&gpu, &texture, &uniforms) {
                     Ok(cb) => {
@@ -1741,8 +1867,16 @@ pub fn run(source: &str, _hide_icons: bool) -> Result<(), String> {
         .map(|s| Arc::new(unsafe { create_window(mtm, s.frame(), &gpu) }))
         .collect();
 
+    // The first screen is the main display, whose top edge Core Graphics
+    // measures from.
+    let main_height = screens.iter().next().map(|s| s.frame().size.height).unwrap_or(0.0);
     for w in &windows {
-        spawn_renderer(gpu.clone(), LayerRef(w.layer.0.clone()), w.size);
+        let map = PointerMap {
+            frame: w.frame,
+            main_height,
+            scale: [w.size[0] / w.frame.size.width, w.size[1] / w.frame.size.height],
+        };
+        spawn_renderer(gpu.clone(), LayerRef(w.layer.0.clone()), w.size, map);
     }
 
     let run_loop = NSRunLoop::currentRunLoop();
