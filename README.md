@@ -30,9 +30,11 @@ floor, a gyroscope of rings around a hex core, data panels and signal tears),
 `arcane` (an astrolabe sigil: rune rings turning against each other round a
 heptagram, tumbling gyroscope hoops with moons riding them, a heart that sends
 pulses through the rings, ley lines carrying comets in from the sky), `neon` (a synthwave city: striped sun, skyline, grid floor,
-VHS tracking), `eclipse` (totality: a black moon in a blazing, turning corona,
-sunset all round the horizon, a constellation, planets on their orbits, shooting
-stars and the odd bead of sunlight), `abyss` (the deep sea: light shafts swaying
+VHS tracking), `eclipse` (totality: a black moon in a blazing, turning corona
+throwing shafts of light across the sky and now and then a billowing coronal
+mass ejection, a diamond ring with lens streak and flare ghosts, shadow bands
+rippling through the sunset round the horizon, a constellation, planets
+trailing light on their orbits, shooting stars), `abyss` (the deep sea: light shafts swaying
 down, caustics on the floor, glowing jellyfish drifting up, plankton and bubbles).
 
 A shader file only has to define the fragment stage — lwp supplies the vertex

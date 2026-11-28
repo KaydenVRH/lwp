@@ -860,6 +860,10 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
 // a band of the galaxy behind, a constellation drawn in silver hairlines,
 // thin orbits with planets creeping round the eclipse, and now and then a
 // shooting star — or, for a breath, a bead of sunlight on the moon's edge.
+// Shafts of light are thrown out across the whole sky; now and then the
+// corona throws off a billowing shell of light; the diamond ring blazes with
+// a lens streak and a string of flare ghosts; shadow bands ripple through the
+// sunset; planets trail light along their orbits.
 static float hash21(float2 p) {
     p = fract(p * float2(234.34, 435.345));
     p += dot(p, p + 34.23);
@@ -923,6 +927,13 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
     float horizon = exp(-max(p.y + 0.95, 0.0) * 3.2);
     col += mix(ember * 0.55, gold * 0.35, smoothstep(-1.0, -0.6, p.y)) * horizon * 0.55;
     col += float3(0.05, 0.07, 0.16) * exp(-max(p.y + 0.6, 0.0) * 2.0) * 0.6;
+    // shadow bands: the faint ripples that race over the ground at totality,
+    // here running through the sunset glow
+    {
+        float low = smoothstep(-0.5, -1.0, p.y);
+        float bands = sin(p.y * 70.0 + p.x * 14.0 - t * 2.2 + 2.0 * sin(p.x * 3.0 + t * 0.4));
+        col += mix(gold, ember, 0.4) * 0.05 * low * smoothstep(0.3, 1.0, bands);
+    }
 
     // ---- the galaxy: a faint band running corner to corner
     {
@@ -970,6 +981,39 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
     cor = mix(cor, ember, smoothstep(0.08, 0.5, outside));
     col += cor * corona * breathe * step(R, r);
 
+    // shafts of light thrown out across the whole sky, turning slowly
+    {
+        float sh = pow(0.5 + 0.5 * sin(a * 9.0 + t * 0.05 + 1.3 * sin(a * 4.0 - t * 0.03)), 6.0)
+                 + 0.6 * pow(0.5 + 0.5 * sin(a * 15.0 - t * 0.04 + 2.0), 10.0);
+        float fall = exp(-outside * 0.9) * smoothstep(0.0, 0.3, outside);
+        col += mix(gold, ember, smoothstep(0.3, 1.6, outside)) * sh * fall * 0.11 * breathe;
+    }
+
+    // a coronal mass ejection: every half minute a shell of light breaks off
+    // the corona somewhere and billows out, fraying as it goes
+    {
+        float cycle = 29.0;
+        float k = floor((t + 11.0) / cycle);
+        float local = t + 11.0 - k * cycle;
+        float life = clamp(local / 6.0, 0.0, 1.0);
+        if (local < 6.0 && r > R) {
+            float ang = 6.2831853 * hash21(float2(k, 7.7));
+            float facing = dot(dir, float2(cos(ang), sin(ang)));
+            float spread = exp(-(1.0 - facing) * (30.0 - 18.0 * life));
+            float front = R + 0.04 + life * 1.1;
+            float width = 0.04 + 0.2 * life;
+            float rr = (r - front) / width;
+            float fray = 0.55 + 0.9 * vnoise(dr * 9.0 + float2(r * 6.0, k));
+            float shell = exp(-rr * rr) * spread * fray;
+            // its leading edge, a crisp shock front
+            shell += exp(-abs(r - front - width * 0.6) * 90.0) * spread * 0.8;
+            // and the bright core it trails back to the sun
+            float stem = exp(-(r - R) * 6.0) * spread * smoothstep(front, R, r);
+            float fade = sin(3.14159 * life) * smoothstep(0.0, 0.05, life);
+            col += mix(white, mix(gold, ember, life), smoothstep(0.0, 0.5, life)) * (shell * 0.75 + stem * 0.35) * fade;
+        }
+    }
+
     // the chromosphere: a thin hot rim, and a rose prominence licking at it
     col += white * hair(abs(r - R), px * 2.5) * 0.9 * step(R - px * 2.0, r);
     {
@@ -978,6 +1022,15 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
         float tongue = exp(-pow(d / 0.09, 2.0)) * exp(-outside * 22.0);
         tongue *= 0.6 + 0.4 * vnoise(float2(outside * 60.0 - t * 0.4, 0.0));
         col += rose * tongue * 1.4;
+        // looped prominences standing on the rim, flickering
+        for (int l = 0; l < 3; l++) {
+            float la = 0.55 + float(l) * 2.05;
+            float lr = 0.026 + 0.012 * float(l);
+            float2 lc = E + R * float2(cos(la), sin(la));
+            float ld = abs(length(p - lc) - lr);
+            float flick = 0.65 + 0.35 * sin(t * (0.7 + 0.3 * float(l)) + float(l) * 2.0);
+            col += rose * (exp(-ld * 380.0) * 0.9 + exp(-ld * 60.0) * 0.12) * flick * step(R, r);
+        }
     }
 
     // the moon's face: night, with the faintest earthshine
@@ -988,7 +1041,7 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
 
     // Baily's beads: every so often a bead of sunlight flashes on the edge
     {
-        float cycle = 37.0;
+        float cycle = 19.0;
         float k = floor(t / cycle);
         float local = t - k * cycle;
         float flash = exp(-pow((local - 3.0) / 0.5, 2.0));
@@ -1001,6 +1054,29 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
         col += white * flash * smoothstep(R * 0.99, R * 1.06, r)
              * (exp(-abs(bq.y) * 400.0) * exp(-abs(bq.x) * 9.0)
               + exp(-abs(bq.x) * 400.0) * exp(-abs(bq.y) * 9.0)) * 0.6;
+        // an anamorphic streak right across the sky, and the sky lifting
+        col += mix(gold, white, 0.5) * flash * exp(-abs(bq.y) * 160.0) * exp(-abs(bq.x) * 0.9) * 0.45
+             * smoothstep(R * 0.97, R * 1.03, r);
+        col += gold * flash * 0.035 * exp(-length(bq) * 0.8);
+    }
+
+    // lens flare: ghosts strung from the eclipse through the middle of the
+    // view, faint always, blazing for the diamond ring
+    {
+        float cycle = 19.0;
+        float local = t - floor(t / cycle) * cycle;
+        float flash = exp(-pow((local - 3.0) / 0.6, 2.0));
+        float gain = 0.05 + 0.9 * flash;
+        float2 axis = -E;
+        for (int g = 0; g < 4; g++) {
+            float fg = float(g);
+            float2 gc = E + axis * (0.55 + fg * 0.42);
+            float gr = 0.03 + 0.035 * fract(fg * 0.618 + 0.3) + 0.015 * fg;
+            float gd = length(p - gc);
+            float disc = smoothstep(gr, gr * 0.7, gd) * 0.35 + exp(-abs(gd - gr) * 120.0) * 0.6;
+            float3 tint = (g == 1) ? rose : ((g == 2) ? silver : gold);
+            col += tint * disc * gain * 0.35;
+        }
     }
 
     // ---- orbits round the eclipse, planets creeping along them
@@ -1018,7 +1094,15 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
         float2 pl = float2(cos(ang) * radii.x, sin(ang) * radii.y);
         float pd = length(oq - pl);
         float3 pc = (o == 1) ? gold : silver;
-        col += pc * (exp(-pd * 220.0) * 1.2 + exp(-pd * 30.0) * 0.08) * step(R, length(float2(
+        // a trail of light along the orbit behind the planet
+        // (only near the orbit: elsewhere the trail is nothing)
+        float off = abs(e) * min(radii.x, radii.y);
+        if (off < 0.02) {
+            float along = atan2(oq.y / radii.y, oq.x / radii.x);
+            float behind = fract((ang - along) / 6.2831853);
+            col += pc * exp(-behind * 22.0) * exp(-off * 350.0) * 0.5 * step(R * 1.02, r);
+        }
+        col += pc * (exp(-pd * 220.0) * 1.2 + exp(-pd * 30.0) * 0.08 + exp(-pd * 9.0) * 0.04) * step(R, length(float2(
             pl.x * cos(-tilt) + pl.y * sin(-tilt), -pl.x * sin(-tilt) + pl.y * cos(-tilt))));
     }
 
@@ -1043,11 +1127,11 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
 
     // ---- a shooting star now and then
     {
-        float cycle = 23.0;
+        float cycle = 7.0;
         float k = floor(t / cycle);
         float local = t - k * cycle;
         float life = clamp(local / 0.9, 0.0, 1.0);
-        float on = step(local, 0.9) * step(0.35, hash21(float2(k, 9.1)));
+        float on = step(local, 0.9) * step(0.2, hash21(float2(k, 9.1)));
         float2 from = float2((hash21(float2(k, 1.0)) - 0.5) * aspect * 1.6, 0.55 + 0.35 * hash21(float2(k, 2.0)));
         float2 dir = normalize(float2(0.9, -0.38));
         float2 head = from + dir * life * 0.9;
