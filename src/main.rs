@@ -424,7 +424,7 @@ fn cmd_run_shader(path: &str, hide_icons: bool) {
             std::process::exit(1);
         }
     };
-    if let Err(e) = shader::run(&src, hide_icons) {
+    if let Err(e) = shader::run(&src, path, hide_icons) {
         eprintln!("shader error: {e}");
         std::process::exit(1);
     }
@@ -438,7 +438,7 @@ fn cmd_run_builtin(name: &str, hide_icons: bool) {
             std::process::exit(1);
         }
     };
-    if let Err(e) = shader::run(src, hide_icons) {
+    if let Err(e) = shader::run(src, name, hide_icons) {
         eprintln!("shader error: {e}");
         std::process::exit(1);
     }

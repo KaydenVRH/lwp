@@ -64,6 +64,15 @@ through slanting rain).
 The pointer arrives in `u.mouse` in pixels from the bottom left; divide by
 `u.resolution` for a 0…1 position.
 
+A running shader wallpaper publishes its clock in `/tmp/lwp/clock` as
+`<unix seconds at time zero> <name> <pid>` (one clock for every display), so
+another program can work out what is on screen at any moment. It also watches
+`/tmp/lwp/pull` — `<layer> <cell x> <cell y> <hide at> <show at>`, in the
+shader's time — and hands it to the shader as `u.pullLayer`, `u.pullCell`,
+`u.pullHide` and `u.pullShow`; the `eclipse` shader fades that slate out of the
+sky between the two times. kshell uses this to pull a slate forward into a
+menu. `LWP_PULL="…"` does the same for `shader-check`.
+
 A shader file only has to define the fragment stage — lwp supplies the vertex
 shader, the `VOut` struct and the uniforms:
 

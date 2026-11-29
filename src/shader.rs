@@ -45,6 +45,14 @@ struct Uniforms {
     float  time;
     float  frame;
     float2 mouse;
+    // a piece of the picture another program has lifted out (kshell pulling
+    // a slate forward to become a menu): which cell of which layer, and the
+    // times it goes and comes back; pullLayer < 0 when nothing is
+    float2 pullCell;
+    float  pullLayer;
+    float  pullHide;
+    float  pullShow;
+    float  pullPad;
 };
 
 struct VOut {
@@ -68,6 +76,54 @@ struct Uniforms {
     time: f32,
     frame: f32,
     mouse: [f32; 2],
+    pull_cell: [f32; 2],
+    pull_layer: f32,
+    pull_hide: f32,
+    pull_show: f32,
+    pull_pad: f32,
+}
+
+impl Uniforms {
+    fn new(resolution: [f32; 2], time: f32, frame: f32, mouse: [f32; 2]) -> Uniforms {
+        Uniforms { resolution, time, frame, mouse, pull_cell: [0.0; 2], pull_layer: -1.0,
+                   pull_hide: 0.0, pull_show: 0.0, pull_pad: 0.0 }
+    }
+}
+
+/// Where a running shader wallpaper tells other programs about its clock:
+/// `<unix seconds at time zero> <name> <pid>`, so they can work out what is
+/// on screen at any moment.
+pub const CLOCK_FILE: &str = "/tmp/lwp/clock";
+/// Where another program asks for a piece of the picture to be lifted out:
+/// `<layer> <cell x> <cell y> <hide at> <show at>` in the shader's own time.
+pub const PULL_FILE: &str = "/tmp/lwp/pull";
+
+/// The pull request, re-read whenever its file changes.
+struct Pull {
+    seen: Option<std::time::SystemTime>,
+    value: [f32; 5],
+}
+
+impl Pull {
+    fn new() -> Pull {
+        Pull { seen: None, value: [-1.0, 0.0, 0.0, 0.0, 0.0] }
+    }
+
+    /// A stat a frame; the file is only read when it has changed.
+    fn poll(&mut self) -> [f32; 5] {
+        let modified = std::fs::metadata(PULL_FILE).and_then(|m| m.modified()).ok();
+        if modified != self.seen {
+            self.seen = modified;
+            self.value = std::fs::read_to_string(PULL_FILE)
+                .ok()
+                .and_then(|text| {
+                    let v: Vec<f32> = text.split_whitespace().filter_map(|w| w.parse().ok()).collect();
+                    (v.len() >= 5).then(|| [v[0], v[1], v[2], v[3], v[4]])
+                })
+                .unwrap_or([-1.0, 0.0, 0.0, 0.0, 0.0]);
+        }
+        self.value
+    }
 }
 
 unsafe impl Send for Gpu {}
@@ -1483,6 +1539,14 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
         c.y += 0.015 * sin(t * 0.35 + h * 6.28);
         float2 x0 = fract(q) - 0.5 - c;
         if (max(abs(x0.x) - b.x, abs(x0.y) - b.y) > 0.14) continue;
+        // lifted out of the sky by kshell, to become a menu: fade it away
+        // while it's gone, and back in as it returns
+        float pulled = 0.0;
+        if (abs(u.pullLayer - fl) < 0.5 && abs(id.x - u.pullCell.x) < 0.5 && abs(id.y - u.pullCell.y) < 0.5) {
+            pulled = smoothstep(u.pullHide, u.pullHide + 0.12, t) * (1.0 - smoothstep(u.pullShow, u.pullShow + 0.2, t));
+            if (pulled > 0.999) continue;
+        }
+        float3 before = col;
         // each hangs at its own slight tilt, swaying a little
         float2 x = rot(x0, (h3 - 0.5) * 0.09 + 0.012 * sin(t * 0.21 + h * 9.0));
 
@@ -1562,6 +1626,7 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
         // a glint on the corner nearest the sun as the light passes
         float2 near = sign(rot(dir, (h3 - 0.5) * 0.09)) * b;
         col += white * exp(-length(x - near) * scale * 60.0) * band * 2.5 * depth;
+        col = mix(col, before, pulled);
     }
 
     // ---- gold dust drifting up
@@ -2975,12 +3040,8 @@ pub fn bench(source: &str, width: u32, height: u32, frames: u32) -> Result<(f64,
         let (mut total, mut worst) = (0.0f64, 0.0f64);
         // one frame first, to warm the pipeline up
         for i in 0..=frames {
-            let uniforms = Uniforms {
-                resolution: [width as f32, height as f32],
-                time: 5.0 + i as f32 / 30.0,
-                frame: i as f32,
-                mouse: [width as f32 * 0.5, height as f32 * 0.5],
-            };
+            let uniforms = Uniforms::new([width as f32, height as f32], 5.0 + i as f32 / 30.0, i as f32,
+                                         [width as f32 * 0.5, height as f32 * 0.5]);
             let cb = encode_frame(&gpu, &texture, &uniforms)?;
             cb.commit();
             cb.waitUntilCompleted();
@@ -3019,12 +3080,19 @@ pub fn check_with_pixels(
             .newTextureWithDescriptor(&desc)
             .ok_or("could not allocate the check texture")?;
 
-        let uniforms = Uniforms {
-            resolution: [width as f32, height as f32],
-            time,
-            frame: 1.0,
-            mouse: [mouse[0] * width as f32, mouse[1] * height as f32],
-        };
+        let mut uniforms = Uniforms::new([width as f32, height as f32], time, 1.0,
+                                         [mouse[0] * width as f32, mouse[1] * height as f32]);
+        // LWP_PULL="<layer> <cell x> <cell y> <hide at> <show at>" renders the
+        // frame with that piece lifted out, as a running wallpaper would
+        if let Ok(spec) = std::env::var("LWP_PULL") {
+            let v: Vec<f32> = spec.split_whitespace().filter_map(|w| w.parse().ok()).collect();
+            if v.len() >= 5 {
+                uniforms.pull_layer = v[0];
+                uniforms.pull_cell = [v[1], v[2]];
+                uniforms.pull_hide = v[3];
+                uniforms.pull_show = v[4];
+            }
+        }
         let cb = encode_frame(&gpu, &texture, &uniforms)?;
         cb.commit();
         cb.waitUntilCompleted();
@@ -3240,10 +3308,10 @@ impl PointerMap {
     }
 }
 
-fn spawn_renderer(gpu: Arc<Gpu>, layer: LayerRef, size: [f64; 2], map: PointerMap) {
+fn spawn_renderer(gpu: Arc<Gpu>, layer: LayerRef, size: [f64; 2], map: PointerMap, start: Instant) {
     thread::spawn(move || {
         let layer = layer.get();
-        let start = Instant::now();
+        let mut pull = Pull::new();
         let mut frame: u32 = 0;
         let res = [size[0] as f32, size[1] as f32];
         // A wallpaper needs no more than 30 frames a second; drawing at the
@@ -3277,12 +3345,12 @@ fn spawn_renderer(gpu: Arc<Gpu>, layer: LayerRef, size: [f64; 2], map: PointerMa
                     mouse[0] += (target[0] - mouse[0]) * ease;
                     mouse[1] += (target[1] - mouse[1]) * ease;
                 }
-                let uniforms = Uniforms {
-                    resolution: res,
-                    time: start.elapsed().as_secs_f32(),
-                    frame: frame as f32,
-                    mouse,
-                };
+                let mut uniforms = Uniforms::new(res, start.elapsed().as_secs_f32(), frame as f32, mouse);
+                let [layer_no, cx, cy, hide, show] = pull.poll();
+                uniforms.pull_layer = layer_no;
+                uniforms.pull_cell = [cx, cy];
+                uniforms.pull_hide = hide;
+                uniforms.pull_show = show;
                 match encode_frame(&gpu, &texture, &uniforms) {
                     Ok(cb) => {
                         let _: () = msg_send![&*cb, presentDrawable: &*drawable];
@@ -3296,7 +3364,7 @@ fn spawn_renderer(gpu: Arc<Gpu>, layer: LayerRef, size: [f64; 2], map: PointerMa
     });
 }
 
-pub fn run(source: &str, _hide_icons: bool) -> Result<(), String> {
+pub fn run(source: &str, name: &str, _hide_icons: bool) -> Result<(), String> {
     unsafe {
         libc::signal(libc::SIGTERM, sigterm_handler as *const () as usize);
     }
@@ -3314,6 +3382,16 @@ pub fn run(source: &str, _hide_icons: bool) -> Result<(), String> {
         .map(|s| Arc::new(unsafe { create_window(mtm, s.frame(), &gpu) }))
         .collect();
 
+    // One clock for every display, published so others can follow it.
+    let start = Instant::now();
+    let epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    let _ = std::fs::create_dir_all("/tmp/lwp");
+    let _ = std::fs::remove_file(PULL_FILE);
+    let _ = std::fs::write(CLOCK_FILE, format!("{epoch:.4} {name} {}\n", std::process::id()));
+
     // The first screen is the main display, whose top edge Core Graphics
     // measures from.
     let main_height = screens.iter().next().map(|s| s.frame().size.height).unwrap_or(0.0);
@@ -3323,7 +3401,7 @@ pub fn run(source: &str, _hide_icons: bool) -> Result<(), String> {
             main_height,
             scale: [w.size[0] / w.frame.size.width, w.size[1] / w.frame.size.height],
         };
-        spawn_renderer(gpu.clone(), LayerRef(w.layer.0.clone()), w.size, map);
+        spawn_renderer(gpu.clone(), LayerRef(w.layer.0.clone()), w.size, map, start);
     }
 
     let run_loop = NSRunLoop::currentRunLoop();
