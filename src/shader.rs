@@ -1781,6 +1781,1081 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
 }
 "#,
     ),
+    (
+        "forge",
+        r#"
+// Forge — a river of lava at night. The near ground is a slow flood of molten
+// rock crusting over: dark plates of crust drift toward us on it, splitting
+// along glowing seams, white-hot where they part widest. Beyond, a volcano
+// stands on the skyline with its caldera lit and runnels of lava down its
+// flanks, and every so often it erupts — a fountain of fire and a surge of
+// light across the smoke. Smoke rolls low and red-lit; embers lift off the
+// river and ash drifts down through them; the air over the lava shimmers.
+// The pointer is a blast of heat: the crust under it glows and thins.
+static float hash21(float2 p) {
+    p = fract(p * float2(234.34, 435.345));
+    p += dot(p, p + 34.23);
+    return fract(p.x * p.y);
+}
+static float2 hash22(float2 p) {
+    float n = hash21(p);
+    return float2(n, hash21(p + n * 17.31));
+}
+static float vnoise(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 w = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash21(i), hash21(i + float2(1, 0)), w.x),
+               mix(hash21(i + float2(0, 1)), hash21(i + float2(1, 1)), w.x), w.y);
+}
+static float fbm(float2 p) {
+    float v = 0.0, a = 0.5;
+    for (int i = 0; i < 4; i++) { v += a * vnoise(p); p = p * 2.03 + 17.0; a *= 0.5; }
+    return v;
+}
+
+// Crust plates: the gap between the nearest two cell centres. Small where
+// the plates meet, so the seam glows there.
+static float2 crust(float2 p, float t) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float d1 = 8.0, d2 = 8.0;
+    float id = 0.0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            float2 g = float2(x, y);
+            float2 o = hash22(i + g);
+            o = 0.5 + 0.38 * sin(t * 0.25 + 6.2831 * o);
+            float d = length(g + o - f);
+            if (d < d1) { d2 = d1; d1 = d; id = hash21(i + g); }
+            else if (d < d2) { d2 = d; }
+        }
+    }
+    return float2(d2 - d1, id);
+}
+
+// Molten colour by heat, 0 (dull red) to 1 (white).
+static float3 heatColour(float h) {
+    float3 c = mix(float3(0.35, 0.02, 0.0), float3(1.0, 0.22, 0.02), smoothstep(0.0, 0.35, h));
+    c = mix(c, float3(1.0, 0.62, 0.12), smoothstep(0.3, 0.7, h));
+    c = mix(c, float3(1.0, 0.95, 0.75), smoothstep(0.7, 1.0, h));
+    return c;
+}
+
+fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]]) {
+    float2 res = u.resolution;
+    float aspect = res.x / max(res.y, 1.0);
+    float t = u.time;
+    float2 uv = in.uv;
+    float2 p = (uv - 0.5) * float2(aspect, 1.0) * 2.0;
+    // the pointer arrives in pixels from the bottom left
+    float2 mouse = (u.mouse / max(res, float2(1.0)) - 0.5) * float2(aspect, 1.0) * 2.0;
+
+    float3 molten = float3(1.0, 0.48, 0.10);
+    float3 gold   = float3(1.0, 0.82, 0.48);
+    float3 ember  = float3(1.0, 0.23, 0.18);
+
+    float horizon = -0.12;
+
+    // ---- the eruption: every 14 s, a few seconds of fire
+    float cycle = 14.0;
+    float e = fract(t / cycle) * cycle;
+    float erupt = smoothstep(0.0, 0.25, e) * smoothstep(4.5, 1.2, e);
+    float flash = exp(-e * 3.0) * step(0.0, e);
+
+    // ---- the sky: soot, red-lit from below, smoke rolling over it
+    float3 col = mix(float3(0.10, 0.025, 0.012), float3(0.012, 0.006, 0.008), smoothstep(horizon, 1.0, p.y));
+    float smoke = fbm(float2(p.x * 1.3 + t * 0.03, p.y * 2.2 - t * 0.02));
+    float smoke2 = fbm(float2(p.x * 2.7 - t * 0.05, p.y * 3.1 + 3.0));
+    float lit = exp(-max(p.y - horizon, 0.0) * 2.2);
+    col += mix(ember, molten, smoke2) * smoothstep(0.3, 0.85, smoke) * lit * (0.32 + 0.35 * erupt + 0.5 * flash);
+    // the volcano's plume, leaning off downwind
+    float2 plume = p - float2(0.55 * aspect + (p.y - horizon - 0.44) * 0.35, horizon + 0.44);
+    float column = smoothstep(0.25, 0.0, abs(plume.x) - plume.y * 0.25) * smoothstep(0.0, 0.1, plume.y)
+                 * smoothstep(1.2, 0.3, plume.y);
+    col += mix(float3(0.06, 0.03, 0.03), ember * 0.5, exp(-plume.y * 3.0)) * column * (0.6 + 0.4 * smoke2);
+    col *= 0.85 + 0.3 * smoke2;
+
+    // ---- the volcano on the skyline
+    float vx = 0.55 * aspect;
+    float slope = abs(p.x - vx);
+    float cone = horizon + 0.55 - slope * 0.85 + min(slope, 1.0) * min(slope, 1.0) * 0.35
+               + 0.035 * fbm(float2(p.x * 7.0, 1.0)) - 0.02;
+    cone = min(cone, horizon + 0.44);
+    float ridge = horizon + 0.08 + 0.06 * fbm(float2(p.x * 1.5, 2.0)) + 0.05 * sin(p.x * 0.9 + 1.0);
+    float sky_line = max(cone, ridge);
+    if (p.y < sky_line && p.y > horizon) {
+        float3 rock = float3(0.025, 0.012, 0.01);
+        // the caldera's glow on the slopes, and runnels of lava down them
+        float caldera = exp(-length((p - float2(vx, horizon + 0.44)) * float2(1.0, 2.0)) * 5.0);
+        rock += molten * caldera * (0.6 + 0.8 * erupt);
+        float runnel = 0.0;
+        for (int r = 0; r < 3; r++) {
+            float fr = float(r);
+            float wander = 0.05 * sin(p.y * 18.0 + fr * 2.0) + 0.03 * vnoise(float2(p.y * 30.0, fr));
+            float lane = vx + (fr - 1.0) * 0.09 * (horizon + 0.44 - p.y) * 3.0 + wander;
+            float d = abs(p.x - lane);
+            float flow = 0.6 + 0.4 * sin(p.y * 40.0 + t * 2.0 + fr);
+            runnel += exp(-d * 260.0) * flow * smoothstep(horizon, horizon + 0.38, p.y) * step(p.y, cone);
+        }
+        rock += heatColour(0.55 + 0.3 * erupt) * runnel;
+        col = rock;
+    }
+    // the rim of the caldera glowing, and the fountain when it erupts
+    {
+        float2 rim = p - float2(vx, horizon + 0.44);
+        col += gold * exp(-length(rim * float2(0.6, 3.0)) * 9.0) * (0.5 + 1.5 * erupt);
+        if (erupt > 0.01 && rim.y > -0.02 && rim.y < 0.7 && abs(rim.x) < 0.4) {
+            float fountain = 0.0;
+            for (int k = 0; k < 14; k++) {
+                float fk = float(k);
+                float h = hash21(float2(fk, floor(t / cycle)));
+                float launch = fract(e * 0.55 + h);
+                float vxk = (h - 0.5) * 0.5;
+                float2 at = float2(vxk * launch, (0.9 + h * 0.5) * launch - 1.4 * launch * launch);
+                fountain += exp(-length(rim - at) * 140.0) * (1.0 - launch);
+            }
+            col += heatColour(0.85) * fountain * erupt * 1.4;
+        }
+        col += molten * exp(-length(rim * float2(1.0, 0.5)) * 4.0) * erupt * 0.4;
+    }
+
+    // ---- the river of lava, crusting over, coming toward us
+    if (p.y < horizon) {
+        float depth = horizon - p.y;
+        // heat shimmer: the air over the lava wavers
+        float2 q = p + 0.006 * float2(sin(p.y * 60.0 + t * 4.0), cos(p.x * 40.0 + t * 3.0)) * smoothstep(0.0, 0.3, depth);
+        float z = 0.35 / max(horizon - q.y, 0.004);
+        float2 plane = float2(q.x * z * 1.1, z - t * 0.18);
+        float2 cell = crust(plane * 1.6, t);
+        float seam = cell.x;
+        float heat = exp(-seam * 9.0);
+        // the plates thin out toward us, and a slow surge of heat runs through
+        float surge = 0.5 + 0.5 * sin(plane.y * 0.7 + t * 0.6 + plane.x * 0.3);
+        float glow = heat * (0.55 + 0.45 * surge);
+        // the pointer: a blast of heat on the crust
+        float blast = exp(-length((p - mouse) * float2(1.0, 1.6)) * 4.0);
+        glow = max(glow, blast * 0.85 * (0.5 + 0.5 * heat));
+        float crustTone = 0.02 + 0.03 * cell.y + 0.04 * vnoise(plane * 6.0);
+        float3 plate = float3(crustTone * 1.4, crustTone * 0.55, crustTone * 0.4);
+        // the plates glow dull red through their own cracks
+        plate += ember * 0.08 * vnoise(plane * 14.0 + t * 0.2) * (0.4 + blast);
+        float3 lava = heatColour(clamp(glow * 1.15, 0.0, 1.0));
+        float far = smoothstep(0.0, 0.25, depth);
+        col = mix(plate, lava, smoothstep(0.08, 0.6, glow)) * mix(0.5, 1.0, far);
+        // the haze where the river meets the sky
+        col += molten * exp(-depth * 18.0) * 0.4;
+        col += molten * 0.06 * erupt * exp(-depth * 4.0);
+    }
+
+    // ---- embers lifting off the river, ash drifting down
+    for (int layer = 0; layer < 3; layer++) {
+        float fl = float(layer);
+        float scale = 7.0 + fl * 6.0;
+        float2 sp = p * scale + float2(sin(t * 0.3 + fl) * 0.6, -t * (0.6 + fl * 0.3));
+        float2 id = floor(sp);
+        float h = hash21(id + fl * 7.0);
+        if (h > 0.82) {
+            float2 off = hash22(id) - 0.5;
+            float d = length(fract(sp) - 0.5 - off * 0.6);
+            float flicker = 0.5 + 0.5 * sin(t * (3.0 + h * 6.0) + h * 50.0);
+            float rise = smoothstep(0.7, -0.4, p.y);
+            col += mix(molten, gold, h) * exp(-d * 18.0) * flicker * rise * (0.9 - fl * 0.2);
+        }
+        // ash: grey flecks falling the other way
+        float2 ap = p * (scale * 0.8) + float2(-t * 0.15, t * (0.25 + fl * 0.1));
+        float2 aid = floor(ap);
+        if (hash21(aid + 3.3 + fl) > 0.9) {
+            float d = length(fract(ap) - 0.5 - (hash22(aid + 1.7) - 0.5) * 0.5);
+            col += float3(0.35, 0.28, 0.26) * exp(-d * 30.0) * 0.25;
+        }
+    }
+
+    // ---- the flash of an eruption over everything, grain, vignette
+    col += molten * flash * 0.12;
+    col += (fract(sin(dot(floor(uv * res) + fract(t * 3.0) * 97.0, float2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.012;
+    float2 vq = (uv - 0.5) * 2.0;
+    col *= 1.0 - 0.45 * dot(vq, vq) * 0.5;
+    return float4(max(col, 0.0), 1.0);
+}
+"#,
+    ),
+    (
+        "frost",
+        r#"
+// Frost — the polar night. Curtains of aurora hang across a starry sky,
+// green at their hems and fringed pink above, rippling and folding, and now
+// and then the whole display surges brighter. Below, two ranges of icy peaks
+// catch the light on their snow; at their feet a frozen lake holds the sky
+// in its ice, crazed with cracks, glinting where the light catches. Snow
+// sifts down at three depths. Frost has grown in from the edges of the
+// glass. The pointer warms the frost away around it.
+static float hash21(float2 p) {
+    p = fract(p * float2(234.34, 435.345));
+    p += dot(p, p + 34.23);
+    return fract(p.x * p.y);
+}
+static float2 hash22(float2 p) {
+    float n = hash21(p);
+    return float2(n, hash21(p + n * 17.31));
+}
+static float vnoise(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 w = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash21(i), hash21(i + float2(1, 0)), w.x),
+               mix(hash21(i + float2(0, 1)), hash21(i + float2(1, 1)), w.x), w.y);
+}
+static float fbm(float2 p) {
+    float v = 0.0, a = 0.5;
+    for (int i = 0; i < 4; i++) { v += a * vnoise(p); p = p * 2.03 + 17.0; a *= 0.5; }
+    return v;
+}
+// Ridged noise for the frost's feathering.
+static float ridged(float2 p) {
+    float v = 0.0, a = 0.5;
+    for (int i = 0; i < 4; i++) { v += a * (1.0 - abs(vnoise(p) * 2.0 - 1.0)); p = p * 2.1 + 9.0; a *= 0.5; }
+    return v;
+}
+
+// The aurora over a point of sky: curtains, each a wavy hem with rays
+// rising off it, green at the hem and pink higher up.
+static float3 aurora(float2 p, float t, float surge) {
+    float3 green = float3(0.45, 0.97, 0.71);
+    float3 pink  = float3(1.0, 0.47, 0.78);
+    float3 ice   = float3(0.55, 0.85, 1.0);
+    float3 light = float3(0.0);
+    for (int i = 0; i < 3; i++) {
+        float fi = float(i);
+        float x = p.x * (0.8 + fi * 0.25) + fi * 3.7;
+        // the hem, folding as it drifts
+        float hem = 0.18 + fi * 0.12 + 0.12 * sin(x * 1.3 + t * 0.12 + fi)
+                  + 0.16 * (vnoise(float2(x * 0.9 + t * 0.05, fi * 4.0)) - 0.5)
+                  + 0.06 * (vnoise(float2(x * 2.3 - t * 0.04, fi * 9.0)) - 0.5);
+        float above = p.y - hem;
+        if (above < -0.03) continue;
+        // rays: fine vertical streaks shimmering along the curtain
+        float rays = 0.55 + 0.45 * vnoise(float2(x * 24.0 + t * 0.6, fi * 7.0 + t * 0.1));
+        rays *= 0.6 + 0.4 * vnoise(float2(x * 6.0 - t * 0.3, fi));
+        float hemGlow = exp(-max(above, 0.0) * 7.0) * smoothstep(-0.03, 0.0, above);
+        float height = smoothstep(0.0, 0.05, above) * exp(-above * 2.2);
+        float3 c = mix(green, pink, smoothstep(0.05, 0.45, above));
+        c = mix(c, ice, 0.15 * fi);
+        float fold = 0.6 + 0.4 * sin(x * 3.0 + t * 0.4 + fi * 2.0);
+        light += c * (hemGlow * 0.9 + height * 0.55) * rays * fold * (0.75 - fi * 0.18);
+    }
+    return light * (0.8 + 0.7 * surge);
+}
+
+fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]]) {
+    float2 res = u.resolution;
+    float aspect = res.x / max(res.y, 1.0);
+    float t = u.time;
+    float2 uv = in.uv;
+    float2 p = (uv - 0.5) * float2(aspect, 1.0) * 2.0;
+    // the pointer arrives in pixels from the bottom left
+    float2 mouse = (u.mouse / max(res, float2(1.0)) - 0.5) * float2(aspect, 1.0) * 2.0;
+
+    float3 ice   = float3(0.65, 0.88, 1.0);
+    float3 green = float3(0.45, 0.97, 0.71);
+
+    float horizon = -0.38;
+    // every 18 s the aurora surges for a few seconds
+    float e = fract(t / 18.0) * 18.0;
+    float surge = smoothstep(0.0, 1.5, e) * smoothstep(6.0, 2.5, e);
+
+    // ---- the sky: deep blue to black, stars, the aurora
+    float3 col = mix(float3(0.02, 0.06, 0.12), float3(0.004, 0.01, 0.025), smoothstep(horizon, 1.0, p.y));
+    {
+        float2 sp = p * 70.0;
+        float2 id = floor(sp);
+        float h = hash21(id);
+        if (h > 0.985) {
+            float d = length(fract(sp) - 0.5 - (hash22(id) - 0.5) * 0.6);
+            float twinkle = 0.55 + 0.45 * sin(t * (1.0 + h * 3.0) + h * 80.0);
+            col += float3(0.8, 0.9, 1.0) * exp(-d * 9.0) * twinkle * smoothstep(horizon, horizon + 0.3, p.y);
+        }
+    }
+    float3 sky = aurora(p, t, surge);
+    col += sky;
+
+    // ---- the mountains: a far range and a near one, sharp-ridged, snow on
+    // them lit green by the aurora
+    float3 glow = green * (0.12 + 0.12 * surge);
+    float farRidge = 1.0 - abs(vnoise(float2(p.x * 1.6 + 4.0, 0.0)) * 2.0 - 1.0);
+    farRidge = 0.7 * farRidge + 0.3 * (1.0 - abs(vnoise(float2(p.x * 4.1, 2.0)) * 2.0 - 1.0));
+    float far = horizon + 0.08 + 0.3 * farRidge * farRidge;
+    float nearRidge = 1.0 - abs(vnoise(float2(p.x * 1.05 - 2.0, 3.0)) * 2.0 - 1.0);
+    nearRidge = 0.75 * nearRidge + 0.25 * (1.0 - abs(vnoise(float2(p.x * 3.3 + 1.0, 5.0)) * 2.0 - 1.0));
+    float near = horizon + 0.02 + 0.36 * pow(nearRidge, 2.2) + 0.012 * vnoise(float2(p.x * 40.0, 1.0));
+    if (p.y < far && p.y > horizon) {
+        float snow = smoothstep(far - 0.12, far - 0.005, p.y) * (0.55 + 0.45 * vnoise(p * 24.0));
+        col = mix(float3(0.025, 0.05, 0.085), float3(0.3, 0.42, 0.56) + glow, snow * 0.6);
+    }
+    if (p.y < near && p.y > horizon) {
+        // the lit face and the shadowed face of each ridge, snow in the gullies
+        // facets running down the slopes on the diagonal
+        float face = smoothstep(0.35, 0.65, vnoise(float2(p.x * 7.0 - p.y * 6.0, p.y * 2.5 + 1.0)));
+        float gully = vnoise(float2(p.x * 26.0 + p.y * 14.0, p.y * 4.0));
+        float snow = smoothstep(near - 0.2, near - 0.005, p.y) * 0.55 + gully * 0.3;
+        float3 lit = mix(float3(0.22, 0.32, 0.45), float3(0.55, 0.7, 0.85) + glow * 1.5, face);
+        col = mix(float3(0.01, 0.02, 0.04), lit, snow * 0.7);
+    }
+
+    // ---- the frozen lake: the sky in the ice, cracks, glints
+    if (p.y < horizon) {
+        float depth = horizon - p.y;
+        float2 m = float2(p.x, horizon + depth * 1.1);
+        // the reflection, wavering a hair through the ice
+        m.x += 0.01 * sin(depth * 80.0 + t * 0.5);
+        float3 mirrored = aurora(m, t, surge) * 0.55;
+        // the near peaks, upside down
+        float nearMirror = horizon - (near - horizon) * 0.95;
+        if (p.y > nearMirror) mirrored = mix(mirrored, float3(0.02, 0.04, 0.07), 0.85);
+        float3 sheet = mix(float3(0.03, 0.07, 0.12), float3(0.01, 0.025, 0.05), smoothstep(0.0, 0.6, depth));
+        col = sheet + mirrored;
+        // the cracks: a perspective web across the ice
+        float z = 0.5 / max(depth, 0.01);
+        float2 plane = float2(p.x * z, z);
+        float2 i0 = floor(plane * 1.4);
+        float2 f0 = fract(plane * 1.4);
+        float d1 = 8.0, d2 = 8.0;
+        for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+                float2 g = float2(x, y);
+                float d = length(g + hash22(i0 + g) - f0);
+                if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) { d2 = d; }
+            }
+        }
+        float crack = exp(-(d2 - d1) * 40.0);
+        col += mix(ice, float3(1.0), 0.4) * crack * 0.22 * smoothstep(0.02, 0.2, depth);
+        // glints: points of light catching, here and there
+        float2 gp = float2(p.x * 40.0, depth * 90.0);
+        float2 gid = floor(gp);
+        float gh = hash21(gid + 5.0);
+        if (gh > 0.97) {
+            float d = length(fract(gp) - 0.5);
+            float wink = pow(max(0.0, sin(t * (0.8 + gh * 2.0) + gh * 60.0)), 12.0);
+            col += float3(0.85, 0.95, 1.0) * exp(-d * 6.0) * wink * 0.9;
+        }
+        col += ice * exp(-depth * 30.0) * 0.08;
+    }
+
+    // ---- snow, at three depths, drifting
+    for (int layer = 0; layer < 3; layer++) {
+        float fl = float(layer);
+        float scale = 6.0 + fl * 7.0;
+        float2 sp = p * scale + float2(sin(t * 0.25 + fl * 2.0 + p.y * 2.0) * 0.8, t * (0.5 + fl * 0.35));
+        float2 id = floor(sp);
+        float h = hash21(id + fl * 11.0);
+        if (h > 0.84) {
+            float2 off = hash22(id + 3.0) - 0.5;
+            float d = length(fract(sp) - 0.5 - off * 0.5);
+            col += float3(0.85, 0.92, 1.0) * exp(-d * (14.0 + fl * 4.0)) * (0.75 - fl * 0.18);
+        }
+    }
+
+    // ---- frost feathered into the corners of the glass, warmed off round
+    // the pointer
+    {
+        float2 q = abs(uv - 0.5) * 2.0;
+        float corner = length(max(q - float2(0.62, 0.5), 0.0)) / 0.5;
+        float edge = smoothstep(0.93, 1.0, max(q.x, q.y));
+        float reach = max(smoothstep(0.15, 0.75, corner), edge * 0.6);
+        if (reach > 0.01) {
+            float feather = ridged(uv * float2(aspect, 1.0) * 11.0);
+            // fine needles: the feather's crests only
+            float frost = smoothstep(0.78, 0.98, feather) * reach;
+            frost = max(frost, smoothstep(0.6, 1.0, feather * reach) * 0.5);
+            frost *= smoothstep(0.08, 0.35, length(p - mouse));
+            col = mix(col, float3(0.8, 0.9, 1.0), frost * 0.4);
+        }
+    }
+
+    col += (fract(sin(dot(floor(uv * res) + fract(t * 3.0) * 97.0, float2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.01;
+    float2 vq = (uv - 0.5) * 2.0;
+    col *= 1.0 - 0.35 * dot(vq, vq) * 0.5;
+    return float4(max(col, 0.0), 1.0);
+}
+"#,
+    ),
+    (
+        "phosphor",
+        r#"
+// Phosphor — the desktop is one great green-screen tube. Its glass bulges,
+// its corners darken into the bezel, and every line of it is a scanline.
+// On it: a vector landscape — a grid floor rolling toward us under a range
+// of wireframe peaks, a wireframe planet turning above them — a radar sweep
+// with blips that light as the beam passes, an oscilloscope tracing a
+// Lissajous knot, and a hex dump streaming up the left side in a 3×5 font.
+// A refresh bar rolls down the glass and the picture breathes and flickers
+// as old tubes do. The pointer is a light pen: crosshairs where it rests.
+static float hash21(float2 p) {
+    p = fract(p * float2(234.34, 435.345));
+    p += dot(p, p + 34.23);
+    return fract(p.x * p.y);
+}
+static float vnoise(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 w = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash21(i), hash21(i + float2(1, 0)), w.x),
+               mix(hash21(i + float2(0, 1)), hash21(i + float2(1, 1)), w.x), w.y);
+}
+// A thin glowing line at distance d, `w` wide.
+static float beam(float d, float w) { return exp(-abs(d) / w); }
+
+// One hex digit of a 3×5 font: whether cell (x, y) of glyph `n` is lit, y
+// counted from the top.
+constant int FONT[16] = { 31599, 11415, 29671, 29647, 23497, 31183, 31215, 29257,
+                          31727, 31695, 31725, 27566, 31015, 27502, 31207, 31204 };
+static float glyphBit(int n, int x, int y) {
+    if (x < 0 || x > 2 || y < 0 || y > 4) return 0.0;
+    return float((FONT[n] >> (14 - (y * 3 + x))) & 1);
+}
+
+fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]]) {
+    float2 res = u.resolution;
+    float aspect = res.x / max(res.y, 1.0);
+    float t = u.time;
+
+    float3 green = float3(0.22, 1.0, 0.48);
+    float3 pale  = float3(0.78, 1.0, 0.85);
+    float3 amber = float3(1.0, 0.69, 0.0);
+
+    // ---- the tube: bulging glass, so straight lines bow toward the corners
+    float2 c = in.uv * 2.0 - 1.0;
+    float2 bowed = c * (1.0 + 0.045 * float2(c.y * c.y, c.x * c.x));
+    float2 uv = bowed * 0.5 + 0.5;
+    float2 corner = abs(bowed);
+    float inside = smoothstep(1.0, 0.985, max(corner.x, corner.y));
+    float2 p = (uv - 0.5) * float2(aspect, 1.0) * 2.0;
+    float px = 2.0 / max(res.y, 1.0);
+    // the pointer arrives in pixels from the bottom left
+    float2 mouse = (u.mouse / max(res, float2(1.0)) - 0.5) * float2(aspect, 1.0) * 2.0;
+
+    float lit = 0.0;      // green light
+    float hot = 0.0;      // pale, brightest light
+    float warm = 0.0;     // amber
+
+    float horizon = -0.08;
+
+    // ---- the grid floor rolling toward us
+    if (p.y < horizon) {
+        float depth = horizon - p.y;
+        float z = 0.35 / max(depth, 0.002);
+        float2 g = float2(p.x * z * 1.2, z * 1.4 - t * 0.9);
+        float2 gw = fwidth(g);
+        float2 line = abs(fract(g - 0.5) - 0.5) / max(gw, 0.0001);
+        float grid = 1.0 - min(min(line.x, line.y), 1.0);
+        lit += grid * 0.75 * smoothstep(0.0, 0.15, depth) + grid * 0.25;
+        lit += 0.18 * exp(-depth * 14.0);
+    }
+
+    // ---- wireframe peaks on the horizon, and the planet above them
+    float peaks = horizon + 0.2 * pow(1.0 - abs(vnoise(float2(p.x * 1.4 + 3.0, 0.0)) * 2.0 - 1.0), 2.0)
+                + 0.05 * (1.0 - abs(vnoise(float2(p.x * 5.0, 1.0)) * 2.0 - 1.0));
+    float behind = step(peaks, p.y);
+    if (p.y > horizon && p.y < peaks + 0.02) {
+        lit += beam(p.y - peaks, px * 1.4) * 0.9;
+        // ribs down the slopes
+        float rib = abs(fract(p.x * 9.0) - 0.5) / max(fwidth(p.x * 9.0), 0.0001);
+        lit += (1.0 - min(rib, 1.0)) * step(p.y, peaks) * 0.35 * smoothstep(horizon, peaks, p.y);
+    }
+    {
+        float2 pc = float2(-0.12 * aspect, 0.4);
+        float r = 0.3;
+        float2 q = p - pc;
+        float d = length(q);
+        if (d < r + 0.03 && behind > 0.5) {
+            lit += beam(d - r, px * 1.4) * 0.9;
+            if (d < r) {
+                float y = q.y / r;
+                float lat = asin(clamp(y, -1.0, 1.0));
+                float span = sqrt(max(1.0 - y * y, 0.0001));
+                float lon = asin(clamp(q.x / (r * span), -1.0, 1.0));
+                float spin = t * 0.25;
+                float latLine = abs(fract(lat / 0.3927 + 0.5) - 0.5) / max(fwidth(lat / 0.3927), 0.0001);
+                float lonLine = abs(fract((lon + spin) / 0.5236 + 0.5) - 0.5) / max(fwidth((lon + spin) / 0.5236), 0.0001);
+                float wire = 1.0 - min(min(latLine, lonLine), 1.0);
+                // the far side is dimmer than the near
+                lit += wire * (0.25 + 0.45 * span);
+            }
+        }
+        // a ring round it, tilted: drawn in front of the planet below its
+        // middle, and hidden behind it above
+        {
+            float tilt = q.y - q.x * 0.18;
+            float e = length(float2(q.x / (r * 1.7), tilt / (r * 0.34)));
+            float ring = (e - 1.0) * r * 0.34;
+            float shown = (tilt < 0.0 || d > r) ? 1.0 : 0.0;
+            lit += beam(ring, px * 1.6) * 0.75 * shown * behind;
+        }
+    }
+
+    // ---- the radar, top right
+    {
+        float2 rc = float2(0.66 * aspect, 0.5);
+        float rr = 0.3;
+        float2 q = p - rc;
+        float d = length(q);
+        if (d < rr + 0.02) {
+            lit += beam(d - rr, px * 1.5) * 0.9;
+            lit += beam(d - rr * 0.66, px) * 0.35 + beam(d - rr * 0.33, px) * 0.35;
+            lit += (beam(q.x, px) + beam(q.y, px)) * 0.25 * step(d, rr);
+            float a = atan2(q.y, q.x);
+            float sweep = t * 1.3;
+            float behindBeam = fmod(sweep - a + 62.83185, 6.283185);
+            if (d < rr) {
+                lit += exp(-behindBeam * 2.2) * 0.55;
+                lit += beam(behindBeam * d, px * 1.5) * 0.8;
+                // blips: lit as the beam passes, fading after
+                for (int b = 0; b < 6; b++) {
+                    float fb = float(b);
+                    float ba = hash21(float2(fb, 1.0)) * 6.283185;
+                    float bd = (0.25 + 0.65 * hash21(float2(fb, 2.0))) * rr;
+                    float2 bp = float2(cos(ba), sin(ba)) * bd;
+                    float since = fmod(sweep - ba + 62.83185, 6.283185);
+                    float glow = exp(-since * 0.9);
+                    float spot = exp(-length(q - bp) / (px * 4.0));
+                    if (b == 2) warm += spot * glow * 1.4; else hot += spot * glow * 1.2;
+                }
+            }
+        }
+    }
+
+    // ---- the oscilloscope, bottom right: a Lissajous knot, slowly turning
+    {
+        float2 oc = float2(0.66 * aspect, -0.52);
+        float2 half_ = float2(0.32, 0.22);
+        float2 q = p - oc;
+        if (abs(q.x) < half_.x + 0.01 && abs(q.y) < half_.y + 0.01) {
+            float frame = min(abs(abs(q.x) - half_.x), abs(abs(q.y) - half_.y));
+            lit += beam(frame, px) * 0.5 * step(abs(q.x), half_.x + 0.005) * step(abs(q.y), half_.y + 0.005);
+            float2 cell = abs(fract(q / 0.055) - 0.5) / max(fwidth(q / 0.055), 0.0001);
+            lit += (1.0 - min(min(cell.x, cell.y), 1.0)) * 0.08;
+            float best = 9.0;
+            float phase = t * 0.4;
+            float2 prev = float2(0.0);
+            for (int i = 0; i <= 56; i++) {
+                float s = float(i) / 56.0 * 6.283185;
+                float2 pt = float2(sin(3.0 * s + phase), sin(2.0 * s)) * half_ * 0.85;
+                if (i > 0) {
+                    float2 ab = pt - prev;
+                    float h = clamp(dot(q - prev, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+                    best = min(best, length(q - prev - ab * h));
+                }
+                prev = pt;
+            }
+            hot += beam(best, px * 1.2) * 0.9;
+            lit += beam(best, px * 5.0) * 0.4;
+        }
+    }
+
+    // ---- the hex dump streaming up the left side: an address, then four
+    // words, a line at a time
+    {
+        float fp = 0.0085;                 // one pixel of the font
+        float left = -aspect + 0.1;
+        float2 cell = float2(4.0, 7.0) * fp;
+        float2 q = float2(p.x - left, p.y + t * 0.11);
+        float width = cell.x * 24.0;
+        if (p.x > left && p.x < left + width && abs(p.y) < 0.92) {
+            float column = floor(q.x / cell.x);
+            float row = floor(q.y / cell.y);
+            int gx = int(floor(fract(q.x / cell.x) * 4.0));
+            int gy = 4 - int(floor(fract(q.y / cell.y) * 7.0 - 1.0));
+            // address(4) gap word(4) gap word(4) gap word(4) gap word(4)
+            float slot = column - 5.0;
+            bool gap = column == 4.0 || (slot >= 0.0 && fmod(slot, 5.0) == 4.0);
+            if (!gap) {
+                int n;
+                if (column < 4.0) {
+                    // the address: the row number, in hex
+                    float r = fmod((row + 8192.0) * 8.0, 65536.0);
+                    n = int(fmod(floor(r / pow(16.0, 3.0 - column)), 16.0));
+                } else {
+                    n = int(hash21(float2(column, row)) * 15.99);
+                }
+                float bit = glyphBit(n, gx, gy);
+                float bright = hash21(float2(row, 9.0)) > 0.92 ? 1.5 : 0.7;
+                if (column < 4.0) warm += bit * 0.5; else lit += bit * bright;
+            }
+        }
+    }
+
+    // ---- the light pen: crosshairs at the pointer, blinking
+    {
+        float2 q = p - mouse;
+        float blink = step(0.5, fract(t * 1.2));
+        float cross = (beam(q.x, px) * step(abs(q.y), 0.05) + beam(q.y, px) * step(abs(q.x), 0.05)) * step(0.012, length(q));
+        hot += cross * (0.5 + 0.5 * blink);
+    }
+
+    // ---- the picture on the phosphor
+    float3 col = float3(0.004, 0.025, 0.01);
+    col += green * lit * 0.85 + pale * hot + amber * warm;
+    // glow round everything bright: a soft halo of the scene itself
+    col += green * 0.05 * (lit + hot);
+    // the refresh bar rolling down the glass
+    float bar = fract(uv.y + t * 0.12);
+    col += green * 0.05 * smoothstep(0.0, 0.08, bar) * smoothstep(0.16, 0.08, bar);
+    // scanlines, and a faint aperture of phosphor stripes
+    float scan = 0.72 + 0.28 * sin(uv.y * res.y * 3.14159);
+    float mask = 0.9 + 0.1 * sin(in.uv.x * res.x * 2.094);
+    col *= scan * mask;
+    // the tube breathes and flickers
+    col *= 0.94 + 0.04 * sin(t * 1.7) + 0.02 * sin(t * 57.0);
+    col += (fract(sin(dot(floor(in.uv * res) + fract(t * 3.0) * 97.0, float2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.02 * green;
+    // darker toward the corners of the glass, and the bezel past them
+    float2 vq = bowed;
+    col *= 1.0 - 0.35 * dot(vq, vq) * 0.5;
+    col *= inside;
+    col += float3(0.012, 0.016, 0.014) * (1.0 - inside);
+    return float4(max(col, 0.0), 1.0);
+}
+"#,
+    ),
+    (
+        "sakura",
+        r#"
+// Sakura — a garden at night in blossom season. A great moon hangs low over
+// two ranges of hills with mist lying between them; an old cherry tree
+// leans in from the left, its boughs heavy with blossom lit silver on the
+// moon's side; under it a pond holds the moon in long broken ripples, and
+// paper lanterns drift across the water, each with its own reflection.
+// Petals fall all the while, tumbling on the breeze — every twenty seconds
+// a gust takes a cloud of them across — and fireflies wink along the bank.
+// The pointer is a breath of wind: the petals near it swirl away.
+static float hash21(float2 p) {
+    p = fract(p * float2(234.34, 435.345));
+    p += dot(p, p + 34.23);
+    return fract(p.x * p.y);
+}
+static float2 hash22(float2 p) {
+    float n = hash21(p);
+    return float2(n, hash21(p + n * 17.31));
+}
+static float vnoise(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 w = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash21(i), hash21(i + float2(1, 0)), w.x),
+               mix(hash21(i + float2(0, 1)), hash21(i + float2(1, 1)), w.x), w.y);
+}
+static float fbm(float2 p) {
+    float v = 0.0, a = 0.5;
+    for (int i = 0; i < 4; i++) { v += a * vnoise(p); p = p * 2.03 + 17.0; a *= 0.5; }
+    return v;
+}
+// Distance to a tapering bough from a (radius ra) to b (radius rb).
+static float bough(float2 p, float2 a, float2 b, float ra, float rb) {
+    float2 pa = p - a, ba = b - a;
+    float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    return length(pa - ba * h) - mix(ra, rb, h);
+}
+
+constant float4 BOUGHS[11] = {
+    float4(-1.35, -1.05, -1.2, -0.35), float4(-1.2, -0.35, -1.05, 0.15), float4(-1.05, 0.15, -0.7, 0.45),
+    float4(-0.7, 0.45, -0.25, 0.62),   float4(-1.05, 0.15, -1.25, 0.62), float4(-1.2, -0.1, -0.75, 0.05),
+    float4(-0.75, 0.05, -0.4, 0.18),   float4(-0.7, 0.45, -0.55, 0.8),   float4(-0.25, 0.62, 0.05, 0.78),
+    float4(-0.25, 0.62, -0.05, 0.5),   float4(-1.2, -0.35, -1.45, -0.05)
+};
+constant float2 GIRTH[11] = {
+    float2(0.075, 0.055), float2(0.055, 0.04), float2(0.04, 0.025), float2(0.025, 0.012), float2(0.03, 0.012),
+    float2(0.03, 0.014), float2(0.014, 0.007), float2(0.02, 0.008), float2(0.012, 0.006), float2(0.01, 0.005),
+    float2(0.025, 0.01)
+};
+constant float3 CLUSTERS[11] = {
+    float3(-1.25, 0.62, 0.2), float3(-0.85, 0.5, 0.22), float3(-0.5, 0.64, 0.21), float3(-0.15, 0.68, 0.17),
+    float3(0.07, 0.8, 0.13), float3(-0.6, 0.17, 0.15), float3(-0.38, 0.22, 0.1), float3(-0.95, 0.06, 0.14),
+    float3(-0.55, 0.86, 0.15), float3(-1.42, 0.0, 0.14), float3(-1.45, 0.38, 0.16)
+};
+
+fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]]) {
+    float2 res = u.resolution;
+    float aspect = res.x / max(res.y, 1.0);
+    float t = u.time;
+    float2 uv = in.uv;
+    float2 p = (uv - 0.5) * float2(aspect, 1.0) * 2.0;
+    float px = 2.0 / max(res.y, 1.0);
+    // the pointer arrives in pixels from the bottom left
+    float2 mouse = (u.mouse / max(res, float2(1.0)) - 0.5) * float2(aspect, 1.0) * 2.0;
+
+    float3 petal   = float3(1.0, 0.56, 0.72);
+    float3 blush   = float3(1.0, 0.8, 0.88);
+    float3 lantern = float3(1.0, 0.75, 0.4);
+    float3 wisteria = float3(0.66, 0.55, 1.0);
+
+    float waterline = -0.58;
+    float2 moonAt = float2(0.42 * aspect, 0.38);
+    float moonR = 0.2;
+
+    // every 20 s a gust takes the petals across
+    float g = fract(t / 20.0) * 20.0;
+    float gust = smoothstep(0.0, 1.0, g) * smoothstep(5.0, 2.0, g);
+
+    // ---- the sky: indigo overhead, plum warming toward the hills
+    float3 col = mix(float3(0.2, 0.07, 0.14), float3(0.035, 0.02, 0.08), smoothstep(-0.3, 1.0, p.y));
+    col += wisteria * 0.05 * exp(-abs(p.y + 0.1) * 3.0);
+    {
+        float2 sp = p * 60.0;
+        float2 id = floor(sp);
+        float h = hash21(id);
+        if (h > 0.988) {
+            float d = length(fract(sp) - 0.5 - (hash22(id) - 0.5) * 0.6);
+            col += float3(1.0, 0.92, 0.95) * exp(-d * 10.0) * (0.5 + 0.5 * sin(t * (1.0 + h * 2.0) + h * 60.0))
+                 * smoothstep(0.0, 0.6, p.y);
+        }
+    }
+    // the moon and its halo
+    float md = length(p - moonAt);
+    col += float3(1.0, 0.85, 0.85) * exp(-max(md - moonR, 0.0) * 4.0) * 0.18;
+    col += lantern * exp(-max(md - moonR, 0.0) * 14.0) * 0.18;
+    if (md < moonR) {
+        float2 mq = (p - moonAt) / moonR;
+        float maria = fbm(mq * 2.5 + 3.0);
+        float3 face = mix(float3(1.0, 0.96, 0.9), float3(0.9, 0.82, 0.8), smoothstep(0.45, 0.7, maria));
+        col = mix(col, face, smoothstep(moonR, moonR - px * 1.5, md));
+    }
+
+    // ---- the hills: a far range in mist, a near one
+    float farHill = -0.2 + 0.09 * vnoise(float2(p.x * 0.9 + 7.0, 0.0)) + 0.03 * vnoise(float2(p.x * 3.1, 2.0))
+                  + 0.04 * sin(p.x * 1.4);
+    float nearHill = -0.42 + 0.08 * vnoise(float2(p.x * 1.3 - 3.0, 1.0)) + 0.02 * vnoise(float2(p.x * 4.0, 3.0))
+                   + 0.05 * sin(p.x * 0.8 + 1.0);
+    if (p.y < farHill) col = mix(col, float3(0.14, 0.07, 0.15), 0.85);
+    float mist = exp(-abs(p.y - farHill + 0.08) * 8.0) * (0.6 + 0.4 * vnoise(float2(p.x * 2.0 + t * 0.03, 4.0)));
+    col += float3(0.3, 0.2, 0.32) * mist * 0.35;
+    if (p.y < nearHill) col = mix(col, float3(0.06, 0.03, 0.07), 0.92);
+
+    // ---- the pond: the sky in it, the moon in long ripples, lanterns
+    if (p.y < waterline) {
+        float depth = waterline - p.y;
+        float ripple = 0.012 * sin(depth * 120.0 / (0.3 + depth) - t * 1.4) + 0.006 * sin(p.x * 40.0 + t);
+        float3 water = mix(float3(0.13, 0.06, 0.13), float3(0.03, 0.015, 0.05), smoothstep(0.0, 0.4, depth));
+        // the moon's path across the water, broken by the ripples
+        float path = exp(-abs(p.x - moonAt.x + ripple * 3.0) * (9.0 + depth * 18.0));
+        float breakup = smoothstep(0.35, 0.75, vnoise(float2(p.x * 30.0, depth * 140.0 - t * 2.0)));
+        water += float3(1.0, 0.9, 0.88) * path * breakup * 0.55 * exp(-depth * 1.5);
+        // ripple lines catching the sky
+        water += wisteria * 0.05 * smoothstep(0.7, 1.0, sin(depth * 160.0 / (0.25 + depth) - t * 1.2 + vnoise(p * 8.0) * 3.0));
+        col = water;
+        // the lanterns drifting across, and their reflections
+        for (int l = 0; l < 6; l++) {
+            float fl = float(l);
+            float h = hash21(float2(fl, 4.0));
+            float lx = (fract(h + t * (0.004 + 0.003 * h)) - 0.5) * aspect * 2.4;
+            float ly = waterline - 0.06 - 0.32 * hash21(float2(fl, 5.0));
+            float size = 0.03 + 0.05 * (waterline - ly);
+            float bob = 0.004 * sin(t * 1.3 + fl * 2.0);
+            float2 lq = (p - float2(lx, ly + bob)) / size;
+            // a paper lantern: a rounded box, ribbed, glowing from inside
+            float2 box = abs(lq) - float2(0.55, 0.75);
+            float shape = length(max(box, 0.0)) + min(max(box.x, box.y), 0.0) - 0.25;
+            float body = smoothstep(0.06, -0.06, shape);
+            float ribs = 0.85 + 0.15 * sin(lq.y * 14.0);
+            float flicker = 0.85 + 0.15 * sin(t * 7.0 + fl * 3.0);
+            col = mix(col, lantern * 1.15 * flicker * ribs, body);
+            col += lantern * exp(-length(lq) * 0.6) * 0.25 * flicker;
+            // the reflection: below it, stretched and wavering
+            float2 rq = float2((p.x - lx + ripple * 2.0) / size, (ly - p.y) / (size * 2.5));
+            col += lantern * exp(-length(rq) * 1.2) * 0.35 * flicker * step(0.0, ly - p.y);
+        }
+        col += float3(0.3, 0.2, 0.3) * exp(-depth * 40.0) * 0.3;
+    }
+
+    // ---- the bank under the tree
+    float bank = waterline + 0.04 + 0.08 * smoothstep(-0.4, -1.4, p.x) * (1.0 + 0.3 * sin(p.x * 3.0));
+    float onBank = step(p.y, bank) * smoothstep(-0.1, -0.5, p.x);
+    col = mix(col, float3(0.03, 0.015, 0.03), onBank);
+
+    // ---- the cherry tree: boughs, then the blossom over them
+    // (all of it lies left of here, so the rest of the screen skips it)
+    if (p.x < 0.35) {
+    float wood = 9.0;
+    for (int b = 0; b < 11; b++) {
+        wood = min(wood, bough(p, BOUGHS[b].xy, BOUGHS[b].zw, GIRTH[b].x, GIRTH[b].y));
+    }
+    if (wood < px) {
+        float rim = smoothstep(-0.02, 0.0, wood) * 0.4;
+        col = mix(float3(0.05, 0.022, 0.035), float3(0.25, 0.15, 0.2), rim);
+    }
+    if (p.y > -0.25) {
+        float sway = 0.01 * sin(t * 0.7 + p.y * 2.0);
+        float2 q = p + float2(sway, 0.0);
+        // one mass of blossom: the clusters' fields summed, its edge
+        // broken up into clumps
+        float field = 0.0;
+        float2 pull = float2(0.0);
+        for (int c = 0; c < 11; c++) {
+            float2 off = q - CLUSTERS[c].xy;
+            float r = CLUSTERS[c].z * 1.25;
+            float k = exp(-dot(off, off) / (r * r) * 2.2);
+            field += k;
+            pull += off * k;
+        }
+        float rough = fbm(q * 9.0 + 1.0) - 0.5;
+        float clumps = vnoise(q * 28.0) - 0.5;
+        float canopy = smoothstep(0.42, 0.62, field + rough * 0.55 + clumps * 0.18);
+        float2 facing = normalize(pull + 0.0001);
+        if (canopy > 0.001) {
+            // blossom: little flowers, brightest where they face the moon
+            float2 fp = q * 70.0;
+            float2 fid = floor(fp);
+            float fh = hash21(fid);
+            float flower = exp(-length(fract(fp) - 0.5 - (hash22(fid) - 0.5) * 0.5) * 6.0) * step(0.4, fh);
+            float moonward = clamp(dot(facing, normalize(moonAt - q)) * 0.5 + 0.5, 0.0, 1.0);
+            float3 bloom = mix(petal * 0.35, petal, 0.4 + 0.6 * moonward);
+            bloom = mix(bloom, blush, flower * (0.4 + 0.6 * moonward));
+            bloom *= 0.65 + 0.35 * vnoise(q * 20.0);
+            col = mix(col, bloom, canopy * 0.95);
+            // light glowing through the blossom's edge
+            col += petal * 0.12 * canopy * (1.0 - canopy) * 4.0 * moonward;
+        }
+    }
+    }
+
+    // ---- fireflies along the bank
+    for (int f = 0; f < 8; f++) {
+        float ff = float(f);
+        float2 fpos = float2(-1.3 + 1.6 * hash21(float2(ff, 1.0)) + 0.08 * sin(t * 0.4 + ff),
+                             waterline + 0.05 + 0.25 * hash21(float2(ff, 2.0)) + 0.05 * sin(t * 0.6 + ff * 2.0));
+        float blink = pow(max(0.0, sin(t * (0.7 + 0.4 * hash21(float2(ff, 3.0))) + ff * 5.0)), 8.0);
+        col += float3(0.9, 1.0, 0.5) * exp(-length(p - fpos) / (px * 4.0)) * blink * 1.2;
+        col += float3(0.6, 0.8, 0.3) * exp(-length(p - fpos) * 30.0) * blink * 0.15;
+    }
+
+    // ---- petals falling, tumbling on the breeze, blown off round the pointer
+    for (int layer = 0; layer < 3; layer++) {
+        float fl = float(layer);
+        float scale = 5.0 + fl * 4.0;
+        float wind = 0.15 + 0.5 * gust;
+        float2 q = p;
+        // the pointer's breath
+        float2 away = p - mouse;
+        q += normalize(away + 0.0001) * 0.08 * exp(-length(away) * 4.0);
+        float2 sp = q * scale + float2(-t * (wind + fl * 0.05) * scale * 0.25, t * (0.35 + fl * 0.15) * scale * 0.2);
+        sp.x += sin(sp.y * 0.7 + fl) * 0.6;
+        float2 id = floor(sp);
+        float h = hash21(id + fl * 13.0);
+        if (h > (0.955 - 0.05 * gust)) {
+            float2 local = fract(sp) - 0.5 - (hash22(id) - 0.5) * 0.4;
+            float spin = t * (1.0 + h * 2.0) + h * 30.0;
+            float2x2 turn = float2x2(cos(spin), -sin(spin), sin(spin), cos(spin));
+            float2 lp = turn * local;
+            // tumbling: the petal flattens as it turns edge-on
+            lp.x /= max(0.2, abs(cos(spin * 0.7)));
+            float size = 0.1 + 0.04 * fl;
+            float shape = length(lp * float2(1.0, 0.65)) - size;
+            // narrower at its base, like a petal rather than a coin
+            shape += lp.y * 0.25;
+            float body = smoothstep(px * scale * 1.5, 0.0, shape);
+            col = mix(col, mix(petal, blush, h) * (0.7 + 0.3 * fl), body * (0.55 + 0.15 * fl));
+        }
+    }
+
+    col += (fract(sin(dot(floor(uv * res) + fract(t * 3.0) * 97.0, float2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.01;
+    float2 vq = (uv - 0.5) * 2.0;
+    col *= 1.0 - 0.35 * dot(vq, vq) * 0.5;
+    return float4(max(col, 0.0), 1.0);
+}
+"#,
+    ),
+    (
+        "tempest",
+        r#"
+// Tempest — a thunderstorm over a black sea. Cloud rolls low and heavy,
+// lit from inside whenever the lightning goes; every few seconds a bolt
+// forks down to the water — drawn toward the pointer — and the whole sky
+// flashes with it, twice, three times. The sea heaves below, its crests
+// catching the light; on a rock to the right a lighthouse turns, its beam
+// sweeping out through rain that slants down in sheets.
+static float hash21(float2 p) {
+    p = fract(p * float2(234.34, 435.345));
+    p += dot(p, p + 34.23);
+    return fract(p.x * p.y);
+}
+static float vnoise(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 w = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash21(i), hash21(i + float2(1, 0)), w.x),
+               mix(hash21(i + float2(0, 1)), hash21(i + float2(1, 1)), w.x), w.y);
+}
+static float fbm(float2 p) {
+    float v = 0.0, a = 0.5;
+    for (int i = 0; i < 4; i++) { v += a * vnoise(p); p = p * 2.03 + 17.0; a *= 0.5; }
+    return v;
+}
+static float segment(float2 p, float2 a, float2 b) {
+    float2 pa = p - a, ba = b - a;
+    float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
+    return length(pa - ba * h);
+}
+
+fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]]) {
+    float2 res = u.resolution;
+    float aspect = res.x / max(res.y, 1.0);
+    float t = u.time;
+    float2 uv = in.uv;
+    float2 p = (uv - 0.5) * float2(aspect, 1.0) * 2.0;
+    float px = 2.0 / max(res.y, 1.0);
+    // the pointer arrives in pixels from the bottom left
+    float2 mouse = (u.mouse / max(res, float2(1.0)) - 0.5) * float2(aspect, 1.0) * 2.0;
+
+    float3 volt  = float3(0.56, 0.64, 1.0);
+    float3 flash = float3(0.9, 0.92, 1.0);
+    float3 bolt  = float3(1.0, 0.89, 0.36);
+
+    float horizon = -0.3;
+    float cloudBase = 0.42;
+
+    // ---- the strike: one every 6.5 s, at an uneven moment in its window
+    float period = 6.5;
+    float n = floor(t / period);
+    float at = 0.5 + 3.5 * hash21(float2(n, 1.0));
+    float since = t - n * period - at;
+    // the flash: a hard strike, a dip, a second and third pulse, then dark
+    float env = 0.0;
+    if (since > 0.0) {
+        env = exp(-since * 9.0) + 0.75 * exp(-max(since - 0.16, 0.0) * 12.0) * step(0.16, since)
+            + 0.5 * exp(-max(since - 0.34, 0.0) * 14.0) * step(0.34, since);
+        env *= 0.75 + 0.25 * step(0.5, fract(since * 37.0));
+    }
+    // where it comes down: somewhere random, pulled toward the pointer
+    float strikeX = mix((hash21(float2(n, 2.0)) - 0.5) * aspect * 1.6, mouse.x, 0.45);
+
+    // ---- the sky: rolling cloud, lit from inside by the flash
+    float3 col = mix(float3(0.035, 0.045, 0.07), float3(0.008, 0.01, 0.02), smoothstep(horizon, 1.0, p.y));
+    {
+        float2 q = float2(p.x * 0.8 + t * 0.04, p.y * 1.6);
+        float c1 = fbm(q + float2(0.0, t * 0.01));
+        float c2 = fbm(q * 2.2 - float2(t * 0.07, 0.0) + c1 * 1.5);
+        float cloud = smoothstep(0.3, 0.8, c1 * 0.6 + c2 * 0.55) * smoothstep(horizon - 0.05, cloudBase - 0.2, p.y);
+        float3 body = mix(float3(0.06, 0.07, 0.1), float3(0.12, 0.13, 0.18), c2);
+        // lit from inside, brightest near where the bolt is
+        float near = exp(-abs(p.x - strikeX) * 1.6) * exp(-abs(p.y - cloudBase) * 1.2);
+        body += flash * env * (0.25 + 0.9 * near) * (0.4 + 0.6 * c2);
+        col = mix(col, body, cloud);
+        col += volt * env * 0.08;
+    }
+
+    // ---- the bolt: a jagged walk from the cloud base to the sea, with a fork
+    if (env > 0.01) {
+        float d = 9.0;
+        float2 prev = float2(strikeX + 0.1 * (hash21(float2(n, 3.0)) - 0.5), cloudBase);
+        float2 forkFrom = prev;
+        float drift = 0.0;
+        for (int i = 1; i <= 20; i++) {
+            float fi = float(i);
+            float y = mix(cloudBase, horizon - 0.02, fi / 20.0) + (hash21(float2(n, fi + 70.0)) - 0.5) * 0.02;
+            // a wandering lean, and a sharp kink at each step
+            drift += (hash21(float2(n, fi + 90.0)) - 0.5) * 0.03;
+            float x = prev.x + drift * 0.5 + (hash21(float2(n, fi + 10.0)) - 0.5) * 0.07;
+            float2 next = float2(x, y);
+            d = min(d, segment(p, prev, next));
+            if (i == 6) forkFrom = next;
+            prev = next;
+        }
+        float2 fp = forkFrom;
+        float side = hash21(float2(n, 30.0)) > 0.5 ? 1.0 : -1.0;
+        for (int j = 1; j <= 8; j++) {
+            float fj = float(j);
+            float2 next = fp + float2(side * (0.01 + 0.05 * hash21(float2(n, fj + 40.0))),
+                                      -0.03 - 0.03 * hash21(float2(n, fj + 50.0)));
+            d = min(d, segment(p, fp, next) + fj * 0.0012);
+            fp = next;
+        }
+        col += float3(1.0) * smoothstep(px * 1.6, 0.0, d) * env * 1.6;
+        col += mix(volt, flash, 0.5) * exp(-d * 60.0) * env * 0.9;
+        col += volt * exp(-d * 9.0) * env * 0.35;
+        col += volt * exp(-d * 2.0) * env * 0.1;
+    }
+
+    // ---- the sea, heaving, its crests catching the light
+    if (p.y < horizon) {
+        float depth = horizon - p.y;
+        float z = 0.3 / max(depth, 0.004);
+        float2 w = float2(p.x * z, z);
+        float swell = sin(w.x * 2.1 + w.y * 1.6 - t * 1.1) * 0.35 + sin(w.x * 4.3 - w.y * 2.9 - t * 1.6) * 0.25
+                    + sin(w.x * 7.7 + w.y * 4.1 - t * 2.3) * 0.12
+                    + (vnoise(w * float2(4.0, 2.5) + float2(0.0, t * 0.6)) - 0.5) * 0.5;
+        float3 sea = mix(float3(0.02, 0.03, 0.05), float3(0.004, 0.007, 0.012), smoothstep(0.0, 0.5, depth));
+        // crests: thin lines of foam along the tops of the swell
+        float crest = smoothstep(0.42, 0.62, swell) * smoothstep(0.85, 0.6, swell) + smoothstep(0.62, 0.8, swell) * 0.6;
+        sea += float3(0.12, 0.14, 0.18) * crest * smoothstep(0.0, 0.2, depth);
+        // the flash on the water, and the bolt's own reflection
+        sea += flash * env * (0.15 + 0.4 * crest) * exp(-depth * 2.5);
+        sea += mix(volt, flash, 0.5) * env * exp(-abs(p.x - strikeX) * 14.0) * exp(-depth * 4.0) * (0.4 + crest);
+        col = sea;
+        col += float3(0.1, 0.12, 0.16) * exp(-depth * 30.0) * 0.4;
+    }
+
+    // ---- the lighthouse on its rock, turning its beam
+    {
+        float2 base = float2(0.62 * aspect, horizon);
+        float rock = base.y + 0.06 - abs(p.x - base.x) * 0.35 + 0.02 * vnoise(float2(p.x * 20.0, 0.0));
+        float2 lamp = base + float2(0.0, 0.33);
+        float angle = t * 0.8;
+        float facing = cos(angle);
+        float toward = sin(angle);
+        // the beam: a long cone out to one side, fading with distance
+        float2 q = p - lamp;
+        float dir = facing > 0.0 ? 1.0 : -1.0;
+        float along = q.x * dir;
+        if (along > 0.0) {
+            float spread = 0.05 + along * 0.12;
+            float cone = exp(-pow(q.y / spread, 2.0)) * exp(-along * 0.8) * abs(facing);
+            float haze = 0.6 + 0.4 * vnoise(float2(along * 3.0 - t, q.y * 10.0));
+            col += float3(1.0, 0.95, 0.78) * cone * haze * 0.3;
+        }
+        // the lamp, flaring when it looks straight at us
+        col += float3(1.0, 0.95, 0.8) * exp(-length(q) / (px * 6.0)) * (0.5 + 0.5 * max(toward, 0.0));
+        col += float3(1.0, 0.9, 0.7) * exp(-length(q) * 9.0) * pow(max(toward, 0.0), 6.0) * 0.6;
+        // the tower: tapering, banded, lit by the flash
+        float2 tq = p - base;
+        float halfWidth = mix(0.035, 0.022, clamp(tq.y / 0.3, 0.0, 1.0));
+        if (tq.y > 0.0 && tq.y < 0.31 && abs(tq.x) < halfWidth) {
+            float band = step(0.5, fract(tq.y * 14.0));
+            col = mix(float3(0.05, 0.05, 0.07), float3(0.12, 0.08, 0.09), band) + flash * env * 0.15;
+        }
+        if (tq.y >= 0.31 && tq.y < 0.35 && abs(tq.x) < 0.026) {
+            col = float3(0.9, 0.85, 0.7) * (0.6 + 0.4 * max(toward, 0.0));
+        }
+        if (p.y < rock && p.y > horizon - 0.08) {
+            col = float3(0.015, 0.018, 0.025) + flash * env * 0.06;
+        }
+    }
+
+    // ---- rain, slanting down in sheets at three depths
+    {
+        float lean = 0.22;
+        for (int layer = 0; layer < 3; layer++) {
+            float fl = float(layer);
+            float2 r = float2(p.x + p.y * lean, p.y);
+            float scale = 18.0 + fl * 14.0;
+            float2 rp = float2(r.x * scale, r.y * scale * 0.18 + t * (2.2 + fl * 0.8));
+            float2 id = floor(rp);
+            float h = hash21(id + fl * 5.0);
+            if (h > 0.55) {
+                float2 f = fract(rp);
+                float x = abs(f.x - 0.5 - (h - 0.5) * 0.6);
+                float streak = smoothstep(0.06, 0.0, x) * smoothstep(0.0, 0.3, f.y) * smoothstep(1.0, 0.6, f.y);
+                col += mix(float3(0.35, 0.4, 0.5), flash, env) * streak * (0.12 + 0.05 * fl) * (1.0 + env * 2.0);
+            }
+        }
+    }
+
+    // ---- the haze where sea meets sky, grain, vignette
+    col += float3(0.08, 0.09, 0.12) * exp(-abs(p.y - horizon) * 14.0) * (0.5 + env);
+    col += (fract(sin(dot(floor(uv * res) + fract(t * 3.0) * 97.0, float2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.014;
+    float2 vq = (uv - 0.5) * 2.0;
+    col *= 1.0 - 0.45 * dot(vq, vq) * 0.5;
+    return float4(max(col, 0.0), 1.0);
+}
+"#,
+    ),
 ];
 
 pub fn builtin_source(name: &str) -> Option<&'static str> {

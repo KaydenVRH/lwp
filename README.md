@@ -41,7 +41,28 @@ behind the glass, faint panel contents — lists with toggles, calendars with
 today ringed, players with an eclipse for cover art; every 10 s Baily's beads
 and the diamond ring flash at the crescent's tips and a ring of sunlight rolls
 out, washing each slate gold; corona streamers, flare ghosts, falling stars), `abyss` (the deep sea: light shafts swaying
-down, caustics on the floor, glowing jellyfish drifting up, plankton and bubbles).
+down, caustics on the floor, glowing jellyfish drifting up, plankton and bubbles),
+`forge` (a river of lava crusting into plates that split along white-hot seams,
+a volcano on the skyline whose caldera erupts every 14 s, a red-lit plume and
+smoke, embers lifting and ash falling, heat shimmer; the pointer is a blast of
+heat on the crust), `frost` (the polar night: aurora curtains folding green
+and pink over two ranges of sharp icy peaks, a frozen lake holding their light,
+crazed with cracks and glinting, snow at three depths, frost feathered into
+the corners that the pointer warms away), `phosphor` (the whole desktop as a
+green-screen tube: bulging scanlined glass, a vector landscape with a grid
+floor and a turning wireframe planet, a radar sweep lighting blips, an
+oscilloscope's Lissajous knot, a hex dump streaming up in a 3×5 font; the
+pointer is a light pen), `sakura` (a night garden: a great moon over misty
+hills, a cherry tree heavy with blossom lit on its moonward side, a pond with
+the moon in broken ripples and paper lanterns drifting with their reflections,
+petals tumbling on a breeze that gusts every 20 s and swirl off the pointer,
+fireflies), `tempest` (a thunderstorm at sea: rolling cloud lit from inside,
+a forking bolt every 6.5 s drawn toward the pointer with a two- and
+three-pulse flash, a heaving sea catching it, a lighthouse sweeping its beam
+through slanting rain).
+
+The pointer arrives in `u.mouse` in pixels from the bottom left; divide by
+`u.resolution` for a 0…1 position.
 
 A shader file only has to define the fragment stage — lwp supplies the vertex
 shader, the `VOut` struct and the uniforms:
