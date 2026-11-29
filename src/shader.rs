@@ -1162,7 +1162,10 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
 // sliding across it; shafts of its light reach over the sky. Every so often a
 // ring of sunlight rolls out from it across the slates, washing each one gold
 // as it passes and lighting its edges, and beads of light run round a few of
-// them. Gold dust drifts up through it all.
+// them. Gold dust drifts up through it all. Behind the glass of the nearer
+// slates, faint as on a panel: a gold mark and a title, a hairline, rows with
+// toggles and lines of text, and on a few a constellation by the bite. The
+// sun's corona frays out round its rim and throws a string of flare ghosts.
 static float hash21(float2 p) {
     p = fract(p * float2(234.34, 435.345));
     p += dot(p, p + 34.23);
@@ -1174,6 +1177,11 @@ static float vnoise(float2 p) {
     float2 w = f * f * (3.0 - 2.0 * f);
     return mix(mix(hash21(i), hash21(i + float2(1, 0)), w.x),
                mix(hash21(i + float2(0, 1)), hash21(i + float2(1, 1)), w.x), w.y);
+}
+static float sdSeg(float2 p, float2 a, float2 b) {
+    float2 pa = p - a, ba = b - a;
+    float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    return length(pa - ba * h);
 }
 static float sdRoundBox(float2 p, float2 b, float r) {
     float2 q = abs(p) - b + r;
@@ -1214,6 +1222,12 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
             col += silver * exp(-length(g - c) * 3.5) * 0.5 * tw * smoothstep(0.4, 1.2, ds);
         }
     }
+    // a faint nebula drifting across the top of the sky
+    {
+        float n = vnoise(p * 1.6 + float2(t * 0.01, 0.0)) * 0.6 + vnoise(p * 3.7 - float2(0.0, t * 0.008)) * 0.4;
+        float veil = smoothstep(0.45, 0.85, n) * smoothstep(-0.3, 0.8, p.y);
+        col += mix(float3(0.10, 0.12, 0.25), ember * 0.5, smoothstep(1.6, 0.3, ds)) * veil * 0.09;
+    }
     // shafts of light from the sun, slowly turning
     {
         float a = atan2(sp.y, sp.x);
@@ -1233,6 +1247,23 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
         col += mix(gold, white, smoothstep(0.03, 0.0, dm)) * lit * 1.4;
         // the moon's edge, silver, where it crosses the dark
         col += silver * 0.25 * smoothstep(px * 2.0, 0.0, abs(dm)) * sun * (1.0 - lit);
+        // the corona's streamers, fraying out from the rim
+        if (ds > R && ds < R * 3.2) {
+            float a = atan2(sp.y, sp.x);
+            float fray = vnoise(float2(a * 9.0, ds * 6.0 - t * 0.15)) * 0.6 + vnoise(float2(a * 23.0, t * 0.05)) * 0.4;
+            float reach = (ds - R) / (R * (0.6 + 1.6 * fray));
+            col += mix(white, gold, smoothstep(0.0, 0.6, reach)) * exp(-reach * 3.0) * smoothstep(0.35, 0.8, fray) * 0.35;
+        }
+    }
+    // lens-flare ghosts, strung from the sun through the middle of the screen
+    for (int g = 0; g < 5; g++) {
+        float fg = float(g);
+        float2 at = S * (0.55 - fg * 0.42);
+        float rg = 0.025 + 0.03 * fract(fg * 0.618 + 0.2);
+        float dg = length(p - at) - rg;
+        float3 tint = g % 2 == 0 ? gold : float3(0.55, 0.7, 1.0);
+        col += tint * (smoothstep(px * 3.0, 0.0, dg) * 0.6 + exp(-abs(dg) * 90.0) * 0.4) * 0.05;
+        col += tint * smoothstep(0.0, -rg, dg) * 0.025;
     }
 
     // ---- a ring of sunlight rolling out across the slates every 10 s
@@ -1291,6 +1322,60 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
         float sheen = smoothstep(0.35, 0.0, abs(dot(x / b, normalize(float2(1.0, -1.3))) - 0.45));
         slate += silver * 0.025 * sheen;
         col = mix(col, slate * mix(0.75, 1.0, depth), alpha);
+
+        // What's on the slate, faint behind the glass, as on a panel: a
+        // header with a gold mark and a title, a hairline under it, a few
+        // rows with toggles and lines of text. Only on the nearer slates, and
+        // kept clear of the bite.
+        if (l > 0) {
+            float inside = fill * smoothstep(0.0, 0.03, db) * (0.55 + 0.45 * depth);
+            float glow = 0.5 + 1.2 * prox + 1.4 * band;
+            float ink = aa * 0.9;
+            float top = b.y - 0.045;
+            float left = -b.x + 0.045;
+            // the mark and the title
+            float mark = smoothstep(ink, -ink, length(x - float2(left, top)) - 0.012);
+            col += gold * mark * inside * 0.55 * glow;
+            float title = smoothstep(ink + 0.004, 0.0, sdSeg(x, float2(left + 0.04, top),
+                                                     float2(left + 0.04 + mix(0.08, 0.2, h3), top)) - 0.004);
+            col += white * title * inside * 0.16 * glow;
+            // the hairline under the header
+            float rule = smoothstep(ink, 0.0, abs(x.y - (top - 0.04))) * step(abs(x.x), b.x - 0.03);
+            col += silver * rule * inside * 0.08 * glow;
+            // rows
+            for (int k = 0; k < 4; k++) {
+                float fk = float(k);
+                float y = top - 0.1 - fk * 0.075;
+                if (y < -b.y + 0.05) break;
+                float hk = hash21(id + fk * 3.7 + fl);
+                float cell = sdRoundBox(x - float2(0.0, y), float2(b.x - 0.035, 0.026), 0.012);
+                col += silver * smoothstep(ink, -ink, cell) * inside * 0.018 * glow;
+                // a toggle, or a dot, at the start of the row
+                float2 knob = float2(left + 0.02, y);
+                float pill = sdRoundBox(x - knob, float2(0.022, 0.011), 0.011);
+                float on = step(0.5, hk);
+                col += mix(silver * 0.5, gold, on) * smoothstep(ink, -ink, pill) * inside * (0.08 + 0.12 * on) * glow;
+                // a line of text, and a shorter one under it now and then
+                float len = mix(0.07, b.x * 1.2, hk);
+                float text = smoothstep(ink + 0.003, 0.0, sdSeg(x, float2(left + 0.065, y + 0.006),
+                                                        float2(left + 0.065 + len, y + 0.006)) - 0.0035);
+                text += smoothstep(ink + 0.003, 0.0, sdSeg(x, float2(left + 0.065, y - 0.009),
+                                                   float2(left + 0.065 + len * 0.55, y - 0.009)) - 0.0025)
+                        * step(0.35, fract(hk * 7.0)) * 0.6;
+                col += silver * text * inside * 0.1 * glow;
+            }
+        }
+        // a constellation by the bite on a few, as on the Eclipse menus
+        if (h3 > 0.62) {
+            float2 o = cs * b * 0.62;
+            float2 s0 = o - cs * float2(0.06, 0.01), s1 = o - cs * float2(0.1, 0.05), s2 = o - cs * float2(0.16, 0.03);
+            float2 s3 = o - cs * float2(0.19, 0.08);
+            float lines = min(min(sdSeg(x, s0, s1), sdSeg(x, s1, s2)), sdSeg(x, s2, s3));
+            float stars = min(min(length(x - s0), length(x - s1)), min(length(x - s2), length(x - s3)));
+            float lit2 = fill * (0.6 + prox + band);
+            col += silver * smoothstep(aa, 0.0, lines) * 0.06 * lit2 * depth;
+            col += silver * smoothstep(aa * 2.5, 0.0, stars - 0.004) * 0.5 * lit2 * depth;
+        }
 
         // the hairline: moonlight, warming to gold where it faces the sun
         float3 line = mix(silver * 0.55, gold, face * 0.6 + prox);

@@ -38,7 +38,9 @@ trailing light on their orbits, shooting stars), `solar-slate` (Eclipse's
 panels as a sky: tablets of slate glass at three depths, each bitten by a
 crescent and edged in moonlight warming to gold, round a low crescent sun;
 rings of sunlight roll out across them, washing each one gold, and beads of
-light run round their edges), `abyss` (the deep sea: light shafts swaying
+light run round their edges; behind the glass, faint panel contents — a gold
+mark and title, rows with toggles and text, a constellation by the bite; the
+sun's corona frays out round it and throws lens-flare ghosts), `abyss` (the deep sea: light shafts swaying
 down, caustics on the floor, glowing jellyfish drifting up, plankton and bubbles).
 
 A shader file only has to define the fragment stage — lwp supplies the vertex
