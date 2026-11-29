@@ -853,7 +853,7 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
 "#,
     ),
     (
-        "eclipse",
+        "eclipse-classic",
         r#"
 // Eclipse — totality. A black moon hangs over the sun high in a midnight sky,
 // the corona blazing round it in white and gold, its streamers fraying and
@@ -1153,7 +1153,7 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
 "#,
     ),
     (
-        "solar-slate",
+        "eclipse",
         r#"
 // Solar Slate — the Eclipse panels, as a sky. Tablets of dark slate glass hang
 // at three depths above the dark curve of a planet, each tilted a little,
@@ -1784,6 +1784,8 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
 ];
 
 pub fn builtin_source(name: &str) -> Option<&'static str> {
+    // Solar Slate became Eclipse's wallpaper, and kept its own name too.
+    let name = if name == "solar-slate" { "eclipse" } else { name };
     BUILTINS.iter().find(|(n, _)| *n == name).map(|(_, s)| *s)
 }
 

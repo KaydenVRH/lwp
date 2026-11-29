@@ -30,11 +30,11 @@ floor, a gyroscope of rings around a hex core, data panels and signal tears),
 `arcane` (an astrolabe sigil: rune rings turning against each other round a
 heptagram, tumbling gyroscope hoops with moons riding them, a heart that sends
 pulses through the rings, ley lines carrying comets in from the sky), `neon` (a synthwave city: striped sun, skyline, grid floor,
-VHS tracking), `eclipse` (totality: a black moon in a blazing, turning corona
+VHS tracking), `eclipse-classic` (totality: a black moon in a blazing, turning corona
 throwing shafts of light across the sky and now and then a billowing coronal
 mass ejection, a diamond ring with lens streak and flare ghosts, shadow bands
 rippling through the sunset round the horizon, a constellation, planets
-trailing light on their orbits, shooting stars), `solar-slate` (Eclipse's panels as a sky: tablets of slate glass at three
+trailing light on their orbits, shooting stars), `eclipse`, also called `solar-slate` (the Eclipse theme's panels as a sky: tablets of slate glass at three
 depths above the curve of a dark planet, tilted, casting shadows away from a
 low crescent sun, bitten by crescents and edged in moonlight warming to gold;
 behind the glass, faint panel contents — lists with toggles, calendars with
