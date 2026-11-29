@@ -1153,6 +1153,191 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
 "#,
     ),
     (
+        "solar-slate",
+        r#"
+// Solar Slate — the Eclipse panels, as a sky. Tablets of dark slate glass hang
+// at three depths in a midnight sky, each with a crescent bitten from one
+// corner and a moonlit hairline round it, warming to gold on the side that
+// faces the sun. The sun is low on the right, a crescent itself, a moon
+// sliding across it; shafts of its light reach over the sky. Every so often a
+// ring of sunlight rolls out from it across the slates, washing each one gold
+// as it passes and lighting its edges, and beads of light run round a few of
+// them. Gold dust drifts up through it all.
+static float hash21(float2 p) {
+    p = fract(p * float2(234.34, 435.345));
+    p += dot(p, p + 34.23);
+    return fract(p.x * p.y);
+}
+static float vnoise(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 w = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash21(i), hash21(i + float2(1, 0)), w.x),
+               mix(hash21(i + float2(0, 1)), hash21(i + float2(1, 1)), w.x), w.y);
+}
+static float sdRoundBox(float2 p, float2 b, float r) {
+    float2 q = abs(p) - b + r;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]]) {
+    float2 res = u.resolution;
+    float aspect = res.x / max(res.y, 1.0);
+    float t = u.time;
+    float2 uv = in.uv;
+    float2 p = (uv - 0.5) * float2(aspect, 1.0) * 2.0;
+    float px = 2.0 / max(res.y, 1.0);
+
+    float3 gold   = float3(0.91, 0.77, 0.42);
+    float3 ember  = float3(1.00, 0.62, 0.37);
+    float3 silver = float3(0.78, 0.83, 0.96);
+    float3 white  = float3(1.00, 0.97, 0.90);
+
+    // the sun, low on the right
+    float2 S = float2(aspect * 0.46, -0.30);
+    float R = 0.14;
+    float2 sp = p - S;
+    float ds = length(sp);
+
+    // ---- the sky: midnight overhead, warming toward the sun and the horizon
+    float3 col = mix(float3(0.030, 0.036, 0.070), float3(0.010, 0.014, 0.034), smoothstep(-1.0, 1.0, p.y));
+    col += ember * 0.10 * exp(-ds * 1.1);
+    col += gold * 0.05 * smoothstep(0.2, -1.1, p.y);
+    // faint stars, away from the sun
+    {
+        float2 g = p * 70.0;
+        float2 id = floor(g);
+        float h = hash21(id);
+        if (h > 0.985) {
+            float2 c = id + 0.5 + (float2(hash21(id + 3.1), hash21(id + 7.7)) - 0.5) * 0.7;
+            float tw = 0.6 + 0.4 * sin(t * (0.6 + h * 2.0) + h * 40.0);
+            col += silver * exp(-length(g - c) * 3.5) * 0.5 * tw * smoothstep(0.4, 1.2, ds);
+        }
+    }
+    // shafts of light from the sun, slowly turning
+    {
+        float a = atan2(sp.y, sp.x);
+        float rays = 0.5 + 0.5 * sin(a * 11.0 + t * 0.05) * sin(a * 17.0 - t * 0.04 + 1.3);
+        col += gold * 0.07 * pow(rays, 3.0) * exp(-ds * 0.9) * smoothstep(R, R * 2.5, ds);
+    }
+
+    // ---- the sun: a crescent, a moon sliding across it
+    {
+        float2 M = S + float2(-0.055 + 0.02 * sin(t * 0.05), 0.045);
+        float dm = length(p - M) - R * 0.97;
+        float sun = smoothstep(px * 1.5, -px * 1.5, ds - R);
+        float lit = sun * smoothstep(-px * 1.5, px * 1.5, dm);
+        col += gold * 0.55 * exp(-max(ds - R, 0.0) * 9.0);
+        col += ember * 0.25 * exp(-max(ds - R, 0.0) * 3.0);
+        col = mix(col, float3(0.02, 0.03, 0.06), sun * (1.0 - lit));
+        col += mix(gold, white, smoothstep(0.03, 0.0, dm)) * lit * 1.4;
+        // the moon's edge, silver, where it crosses the dark
+        col += silver * 0.25 * smoothstep(px * 2.0, 0.0, abs(dm)) * sun * (1.0 - lit);
+    }
+
+    // ---- a ring of sunlight rolling out across the slates every 10 s
+    float wave = fract(t / 10.0);
+    float front = wave * 5.2;
+    float fade = 1.0 - smoothstep(0.6, 1.0, wave);
+
+    // ---- the slates, far to near
+    for (int l = 0; l < 3; l++) {
+        float fl = float(l);
+        float scale = 3.0 - fl * 0.85;
+        float depth = 0.45 + fl * 0.275;
+        float2 drift = float2(t * 0.006 * (fl + 1.0), t * 0.012 * (fl + 1.0));
+        float2 q = p * scale + drift + fl * 7.31;
+        float2 id = floor(q);
+        float h = hash21(id + fl * 13.0);
+        if (h < 0.64 - fl * 0.03) continue;
+        float h2 = hash21(id + 5.3 + fl);
+        float h3 = hash21(id + 9.1 + fl);
+        float2 b = float2(mix(0.16, 0.33, h2), mix(0.2, 0.36, h3));
+        float2 c = (float2(hash21(id + 2.2), hash21(id + 4.4)) - 0.5) * (0.9 - 2.0 * b);
+        c.y += 0.015 * sin(t * 0.35 + h * 6.28);
+        float2 x = fract(q) - 0.5 - c;
+        if (max(abs(x.x) - b.x, abs(x.y) - b.y) > 0.12) continue;
+
+        float aa = px * scale * 1.2;
+        float d = sdRoundBox(x, b, 0.035);
+        // the bite, out of one corner
+        float2 cs = float2(h2 > 0.5 ? 1.0 : -1.0, h3 > 0.5 ? 1.0 : -1.0);
+        float rb = min(b.x, b.y) * 0.42;
+        float db = length(x - cs * b * 1.04) - rb;
+        float box = d;
+        d = max(d, -db);
+
+        // where the slate is in the sky, and how the sun falls on it
+        float2 pw = p - x / scale;
+        float2 toSun = S - pw;
+        float dist = length(toSun);
+        float2 dir = toSun / max(dist, 1e-3);
+        float prox = exp(-dist * 1.2);
+        float band = exp(-pow((dist - front) / 0.22, 2.0)) * fade;
+        float2 n = normalize(x / b + 1e-4);
+        float face = clamp(dot(n, dir), 0.0, 1.0);
+
+        float fill = smoothstep(aa, -aa, d);
+        float edge = smoothstep(aa * 1.6, 0.0, abs(d));
+        float halo = exp(-max(d, 0.0) * scale / 0.05) * (1.0 - fill);
+
+        // slate glass: lighter at the top, washed gold toward the sun and
+        // when the light rolls over it
+        float3 slate = mix(float3(0.030, 0.038, 0.070), float3(0.075, 0.088, 0.135), 0.5 + 0.5 * x.y / b.y);
+        slate += mix(gold, ember, 0.3) * (0.035 + 0.38 * prox) * (0.65 + 0.35 * clamp(dot(x / b, dir), -1.0, 1.0));
+        slate += gold * 0.5 * band;
+        float alpha = fill * mix(0.55, 0.88, depth);
+        // a soft sheen across the glass, from its top corner down
+        float sheen = smoothstep(0.35, 0.0, abs(dot(x / b, normalize(float2(1.0, -1.3))) - 0.45));
+        slate += silver * 0.025 * sheen;
+        col = mix(col, slate * mix(0.75, 1.0, depth), alpha);
+
+        // the hairline: moonlight, warming to gold where it faces the sun
+        float3 line = mix(silver * 0.55, gold, face * 0.6 + prox);
+        float lightness = (0.3 + 0.9 * prox + 1.6 * band) * depth;
+        col += line * edge * lightness;
+        col += gold * halo * (0.05 + 0.25 * band + 0.1 * prox) * depth;
+        // the bite's edge is the moon's limb: gold
+        float limb = smoothstep(aa * 1.6, 0.0, abs(db)) * step(box, 0.0);
+        col += gold * limb * (0.5 + 1.2 * band) * depth;
+
+        // a bead of light running round a few of them
+        if (h > 0.8) {
+            float ang = atan2(x.y * b.x, x.x * b.y);
+            float run = t * (0.5 + h2 * 0.4) + h * 6.28;
+            float gap = abs(fract((ang - run) / 6.2831853 + 0.5) - 0.5) * 6.2831853;
+            float bead = exp(-gap * gap * 30.0);
+            col += white * bead * edge * 1.6 * depth;
+            col += gold * bead * halo * 0.5 * depth;
+        }
+        // a glint on the corner nearest the sun as the light passes
+        float2 near = sign(dir) * b;
+        col += white * exp(-length(x - near) * scale * 60.0) * band * 2.5 * depth;
+    }
+
+    // ---- gold dust drifting up
+    {
+        float2 g = float2(p.x * 9.0, p.y * 9.0 - t * 0.25);
+        float2 id = floor(g);
+        float h = hash21(id + 31.0);
+        if (h > 0.9) {
+            float2 c = id + 0.5 + (float2(hash21(id + 1.3), hash21(id + 2.9)) - 0.5) * 0.7;
+            c.x += 0.2 * sin(t * 0.4 + h * 30.0);
+            float tw = 0.5 + 0.5 * sin(t * 1.3 + h * 50.0);
+            col += gold * exp(-length(g - c) * 14.0) * 0.35 * tw * (0.4 + exp(-ds * 0.7));
+        }
+    }
+
+    // haze, grain, vignette
+    col += ember * 0.02 * vnoise(p * 2.5 + float2(t * 0.02, 0.0));
+    col += (fract(sin(dot(floor(uv * res) + fract(t * 3.0) * 97.0, float2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.01;
+    float2 vq = (in.uv - 0.5) * 2.0;
+    col *= 1.0 - 0.4 * dot(vq, vq) * 0.5;
+    return float4(max(col, 0.0), 1.0);
+}
+"#,
+    ),
+    (
         "abyss",
         r#"
 // Abyss — the deep. Far above, the surface is a dim shimmer, and shafts of

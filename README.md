@@ -34,7 +34,11 @@ VHS tracking), `eclipse` (totality: a black moon in a blazing, turning corona
 throwing shafts of light across the sky and now and then a billowing coronal
 mass ejection, a diamond ring with lens streak and flare ghosts, shadow bands
 rippling through the sunset round the horizon, a constellation, planets
-trailing light on their orbits, shooting stars), `abyss` (the deep sea: light shafts swaying
+trailing light on their orbits, shooting stars), `solar-slate` (Eclipse's
+panels as a sky: tablets of slate glass at three depths, each bitten by a
+crescent and edged in moonlight warming to gold, round a low crescent sun;
+rings of sunlight roll out across them, washing each one gold, and beads of
+light run round their edges), `abyss` (the deep sea: light shafts swaying
 down, caustics on the floor, glowing jellyfish drifting up, plankton and bubbles).
 
 A shader file only has to define the fragment stage — lwp supplies the vertex
