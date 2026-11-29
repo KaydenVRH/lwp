@@ -29,10 +29,7 @@ Built-ins: `plasma`, `aurora`, `rings`, `stark` (a workshop hologram: a light-gr
 floor, a gyroscope of rings around a hex core, data panels and signal tears),
 `arcane` (an astrolabe sigil: rune rings turning against each other round a
 heptagram, tumbling gyroscope hoops with moons riding them, a heart that sends
-pulses through the rings, ley lines carrying comets in from the sky),
-`arcane-chroma` (the same astrolabe turned through the spectrum: the colours
-wheel round the sigil, the pointer's x turns them and its height twists the
-wheel into a spiral, and a prism of light follows the pointer), `neon` (a synthwave city: striped sun, skyline, grid floor,
+pulses through the rings, ley lines carrying comets in from the sky), `neon` (a synthwave city: striped sun, skyline, grid floor,
 VHS tracking), `eclipse` (totality: a black moon in a blazing, turning corona
 throwing shafts of light across the sky and now and then a billowing coronal
 mass ejection, a diamond ring with lens streak and flare ghosts, shadow bands
@@ -69,7 +66,7 @@ file cannot leave you with a black desktop.
 lwp shader-check --builtin stark
 lwp shader-check ~/wall.metal --size 240x240 --ascii
 lwp shader-check --builtin stark --size 2940x1912 --time 22 --out still.bmp  # save a frame
-lwp shader-check --builtin arcane-chroma --mouse 0.1,0.9 --out still.bmp   # pointer top left
+lwp shader-check ~/wall.metal --mouse 0.1,0.9 --out still.bmp   # pointer top left
 ```
 
 `shader-check` renders one frame offscreen, reads the pixels back and reports

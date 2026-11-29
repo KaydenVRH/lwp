@@ -1350,76 +1350,12 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
 ];
 
 pub fn builtin_source(name: &str) -> Option<&'static str> {
-    if name == "arcane-chroma" {
-        return Some(arcane_chroma());
-    }
     BUILTINS.iter().find(|(n, _)| *n == name).map(|(_, s)| *s)
 }
 
 pub fn builtin_names() -> Vec<&'static str> {
-    let mut names: Vec<_> = BUILTINS.iter().map(|(n, _)| *n).collect();
-    names.push("arcane-chroma");
-    names
+    BUILTINS.iter().map(|(n, _)| *n).collect()
 }
-
-/// Arcane Chroma: the Arcane astrolabe drawn as is, then turned through the
-/// spectrum. The hue wheels round the sigil, so its rings run through the
-/// rainbow, and the pointer steers it: across the screen it turns every colour
-/// at once, up and down the screen it twists the wheel into a spiral. A prism
-/// of light follows the pointer over the desktop.
-fn arcane_chroma() -> &'static str {
-    static SOURCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    SOURCE.get_or_init(|| {
-        let arcane = BUILTINS.iter().find(|(n, _)| *n == "arcane").map(|(_, s)| *s).unwrap();
-        let entry = "fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])";
-        assert_eq!(arcane.matches(entry).count(), 1);
-        arcane.replace(entry, "static float4 arcane_main(VOut in, constant Uniforms &u)") + CHROMA
-    })
-}
-
-const CHROMA: &str = r#"
-// Turn a colour about the grey axis: a hue shift that keeps its brightness.
-static float3 hue_turn(float3 c, float a) {
-    const float3 k = float3(0.57735);
-    float ca = cos(a);
-    return c * ca + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - ca);
-}
-
-// How far the hue is turned at uv: once round the spectrum about the sigil (at
-// E, as in Arcane), turned by the pointer's x and twisted into a spiral, one
-// way or the other, by its height. Whole turns only, so the wheel has no seam.
-static float chroma_turn(float2 uv, float2 m, float aspect) {
-    float2 q = (uv - 0.5) * float2(aspect, 1.0) * 2.0 - float2(aspect * 0.40, 0.02);
-    float twist = (clamp(m.y, 0.0, 1.0) - 0.5) * 1.4;
-    return 6.2831853 * (m.x + twist * length(q)) + atan2(q.y, q.x);
-}
-
-fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]]) {
-    float2 res = u.resolution;
-    float aspect = res.x / max(res.y, 1.0);
-    float2 m = u.mouse / max(res, float2(1.0));
-    float3 col = arcane_main(in, u).rgb;
-
-    col = max(hue_turn(col, chroma_turn(in.uv, m, aspect)), 0.0);
-    // richer than Arcane's violets: push the colours away from grey
-    float grey = dot(col, float3(0.299, 0.587, 0.114));
-    col = max(mix(float3(grey), col, 1.45), 0.0);
-
-    // the prism: a soft halo round the pointer, in the colour under it, with
-    // a faint fringe of the rest of the spectrum
-    float2 d = (in.uv - m) * float2(aspect, 1.0);
-    float r = length(d);
-    if (r < 0.45) {
-        float a = chroma_turn(m, m, aspect);
-        float3 tint = max(hue_turn(float3(0.71, 0.42, 1.00), a), 0.0);
-        col += tint * 0.09 * exp(-r * 8.0);
-        float ring = exp(-pow((r - 0.16) * 30.0, 2.0));
-        float3 fringe = max(hue_turn(float3(0.71, 0.42, 1.00), a + atan2(d.y, d.x) * 2.0), 0.0);
-        col += fringe * ring * 0.05;
-    }
-    return float4(col, 1.0);
-}
-"#;
 
 // ---- pipeline -------------------------------------------------------------
 
