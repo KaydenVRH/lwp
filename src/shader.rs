@@ -1156,16 +1156,17 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
         "solar-slate",
         r#"
 // Solar Slate — the Eclipse panels, as a sky. Tablets of dark slate glass hang
-// at three depths in a midnight sky, each with a crescent bitten from one
-// corner and a moonlit hairline round it, warming to gold on the side that
-// faces the sun. The sun is low on the right, a crescent itself, a moon
-// sliding across it; shafts of its light reach over the sky. Every so often a
-// ring of sunlight rolls out from it across the slates, washing each one gold
-// as it passes and lighting its edges, and beads of light run round a few of
-// them. Gold dust drifts up through it all. Behind the glass of the nearer
-// slates, faint as on a panel: a gold mark and a title, a hairline, rows with
-// toggles and lines of text, and on a few a constellation by the bite. The
-// sun's corona frays out round its rim and throws a string of flare ghosts.
+// at three depths above the dark curve of a planet, each tilted a little,
+// casting a soft shadow away from the sun, with a crescent bitten from one
+// corner and a moonlit hairline round it that warms to gold where it faces the
+// sun. Behind the glass of the nearer ones, faint as on a panel: lists with
+// toggles, calendars with today ringed in gold, players with an eclipse for
+// cover art and a bar creeping along. The sun is low on the right, a crescent
+// with a moon across it, its corona fraying out, its light thrown in shafts
+// and a string of flare ghosts. Every 10 s the diamond ring flashes on its
+// edge and a ring of sunlight rolls out from it across the sky, washing each
+// slate gold as it passes. Beads of light run round a few slates, gold dust
+// drifts up, and now and then a star falls.
 static float hash21(float2 p) {
     p = fract(p * float2(234.34, 435.345));
     p += dot(p, p + 34.23);
@@ -1187,6 +1188,113 @@ static float sdRoundBox(float2 p, float2 b, float r) {
     float2 q = abs(p) - b + r;
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
+static float2 rot(float2 p, float a) {
+    float c = cos(a), s = sin(a);
+    return float2(c * p.x - s * p.y, s * p.x + c * p.y);
+}
+// a rounded stroke of ink: a line of text, a bar
+static float stroke(float2 x, float2 a, float2 b, float w, float ink) {
+    return smoothstep(ink, -ink, sdSeg(x, a, b) - w);
+}
+
+// What's on a slate, faint behind its glass, in its own coordinates (x from
+// the centre, b its half-size): a list, a calendar or a player.
+static float3 slate_ink(float2 x, float2 b, float kind, float2 id, float ink, float t,
+                        float3 gold, float3 ember, float3 silver, float3 white) {
+    float3 c = float3(0.0);
+    float top = b.y - 0.045;
+    float left = -b.x + 0.045;
+
+    if (kind > 0.8) {
+        // a player: cover art (an eclipse, of course), a title, controls,
+        // and a bar creeping along
+        float side = min(b.x * 1.1, b.y * 0.9);
+        float2 artC = float2(left - 0.015 + side * 0.5, top + 0.01 - side * 0.5);
+        float art = sdRoundBox(x - artC, float2(side * 0.5), 0.02);
+        float in_art = smoothstep(ink, -ink, art);
+        float2 ap = (x - artC) / side;
+        float3 cover = mix(float3(0.10, 0.07, 0.12), ember * 0.5, smoothstep(0.5, -0.5, ap.y));
+        float moon = length(ap - float2(0.06, 0.08)) - 0.2;
+        float sun = length(ap - float2(0.06, 0.08)) - 0.215;
+        cover = mix(cover, gold * 1.4, smoothstep(0.01, 0.0, sun) * smoothstep(-0.01, 0.0, moon));
+        cover += gold * 0.35 * exp(-max(sun, 0.0) * 18.0);
+        cover = mix(cover, float3(0.02, 0.02, 0.04), smoothstep(0.005, -0.005, moon));
+        c += cover * in_art * 0.55;
+        float below = top - side - 0.03;
+        if (below > -b.y + 0.12) {
+            c += white * stroke(x, float2(left, below), float2(left + b.x * 0.9, below), 0.005, ink) * 0.22;
+            c += silver * stroke(x, float2(left, below - 0.028), float2(left + b.x * 0.55, below - 0.028), 0.0035, ink) * 0.14;
+        } else {
+            // a wide slate: the words go beside the art
+            float tx = artC.x + side * 0.5 + 0.035;
+            c += white * stroke(x, float2(tx, top - 0.01), float2(min(tx + 0.18, b.x - 0.04), top - 0.01), 0.005, ink) * 0.22;
+            c += silver * stroke(x, float2(tx, top - 0.04), float2(min(tx + 0.1, b.x - 0.04), top - 0.04), 0.0035, ink) * 0.14;
+        }
+        // the bar
+        float by = -b.y + 0.05;
+        float prog = fract(t * 0.012 + hash21(id + 0.7));
+        float bx = mix(left, b.x - 0.045, prog);
+        c += silver * stroke(x, float2(left, by), float2(b.x - 0.045, by), 0.003, ink) * 0.1;
+        c += gold * stroke(x, float2(left, by), float2(bx, by), 0.004, ink) * 0.5;
+        c += white * smoothstep(ink, -ink, length(x - float2(bx, by)) - 0.01) * 0.5;
+        // previous, play, next
+        float cy = by + 0.045;
+        c += silver * smoothstep(ink, -ink, length(x - float2(-0.06, cy)) - 0.008) * 0.18;
+        c += silver * smoothstep(ink, -ink, length(x - float2(0.06, cy)) - 0.008) * 0.18;
+        float2 tp = x - float2(0.0, cy);
+        float tri = max(abs(tp.y) * 1.6 + tp.x * 0.9 - 0.014, -tp.x - 0.012);
+        c += gold * smoothstep(ink, -ink, tri) * 0.5;
+        return c;
+    }
+
+    // a header: a gold mark and a title, and a hairline under it
+    c += gold * smoothstep(ink, -ink, length(x - float2(left, top)) - 0.012) * 0.55;
+    c += white * stroke(x, float2(left + 0.04, top), float2(left + 0.04 + mix(0.08, 0.2, hash21(id + 3.3)), top),
+                        0.004, ink) * 0.16;
+    float ruleY = top - 0.04;
+    c += silver * smoothstep(ink, 0.0, abs(x.y - ruleY)) * step(abs(x.x), b.x - 0.03) * 0.08;
+
+    if (kind > 0.55) {
+        // a calendar: a month of days, today ringed in gold
+        float w = (2.0 * b.x - 0.07) / 7.0;
+        float hr = min(w, 0.055);
+        float2 g = float2((x.x - (-b.x + 0.035)) / w, (ruleY - 0.02 - x.y) / hr);
+        float2 cell = floor(g);
+        if (cell.x >= 0.0 && cell.x < 7.0 && cell.y >= 0.0 && cell.y < 5.0
+            && ruleY - 0.02 - (cell.y + 1.0) * hr > -b.y + 0.02) {
+            float2 centre = float2(-b.x + 0.035 + (cell.x + 0.5) * w, ruleY - 0.02 - (cell.y + 0.5) * hr);
+            float day = length(x - centre);
+            float n = cell.y * 7.0 + cell.x;
+            float today = floor(hash21(id + 8.8) * 30.0);
+            c += silver * smoothstep(ink, -ink, day - 0.0055) * (n < 31.0 ? 0.2 : 0.05);
+            if (n == today) {
+                c += gold * smoothstep(ink * 1.5, 0.0, abs(day - min(w, hr) * 0.36)) * 0.8;
+                c += gold * smoothstep(ink, -ink, day - 0.007) * 0.6;
+            }
+        }
+        return c;
+    }
+
+    // a list: rows with a toggle and a line or two of text
+    for (int k = 0; k < 4; k++) {
+        float fk = float(k);
+        float y = top - 0.1 - fk * 0.075;
+        if (y < -b.y + 0.05) break;
+        float hk = hash21(id + fk * 3.7);
+        float row = sdRoundBox(x - float2(0.0, y), float2(b.x - 0.035, 0.026), 0.012);
+        c += silver * smoothstep(ink, -ink, row) * 0.018;
+        float2 knob = float2(left + 0.02, y);
+        float on = step(0.45, hk);
+        c += mix(silver * 0.5, gold, on) * smoothstep(ink, -ink, sdRoundBox(x - knob, float2(0.022, 0.011), 0.011))
+             * (0.08 + 0.12 * on);
+        c += white * smoothstep(ink, -ink, length(x - knob - float2(on > 0.5 ? 0.011 : -0.011, 0.0)) - 0.007) * 0.12;
+        float len = mix(0.07, b.x * 1.2, hk);
+        c += silver * stroke(x, float2(left + 0.065, y + 0.006), float2(left + 0.065 + len, y + 0.006), 0.0035, ink) * 0.1;
+        c += silver * stroke(x, float2(left + 0.065, y - 0.009), float2(left + 0.065 + len * 0.55, y - 0.009), 0.0025, ink)
+             * step(0.35, fract(hk * 7.0)) * 0.06;
+    }
+    return c;
+}
 
 fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]]) {
     float2 res = u.resolution;
@@ -1201,16 +1309,41 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
     float3 silver = float3(0.78, 0.83, 0.96);
     float3 white  = float3(1.00, 0.97, 0.90);
 
-    // the sun, low on the right
+    // the sun, low on the right, and the moon across it
     float2 S = float2(aspect * 0.46, -0.30);
     float R = 0.14;
     float2 sp = p - S;
     float ds = length(sp);
+    float2 M = S + float2(-0.055 + 0.02 * sin(t * 0.05), 0.045);
+    // the crescent's tips, where the moon's edge crosses the sun's: the thin
+    // places, where the beads and the diamond ring show
+    float2 T1, T2;
+    {
+        float Rm = R * 0.97;
+        float2 sm = M - S;
+        float dsm = length(sm);
+        float a = (R * R - Rm * Rm + dsm * dsm) / (2.0 * dsm);
+        float hh = sqrt(max(R * R - a * a, 0.0));
+        float2 mid = S + sm * (a / dsm);
+        float2 perp = float2(-sm.y, sm.x) / dsm;
+        T1 = mid + perp * hh;
+        T2 = mid - perp * hh;
+    }
+    // the diamond breaks out at the lower tip
+    float2 D = T1.y < T2.y ? T1 : T2;
+
+    // every 10 s: the diamond ring, and a ring of sunlight rolling out
+    float wave = fract(t / 10.0);
+    float front = wave * 5.2;
+    float fade = 1.0 - smoothstep(0.6, 1.0, wave);
+    float flash = exp(-pow((wave - 0.025) / 0.018, 2.0));
+    float beads = exp(-pow((wave - 0.008) / 0.01, 2.0)) + exp(-pow((wave - 0.998) / 0.01, 2.0));
 
     // ---- the sky: midnight overhead, warming toward the sun and the horizon
     float3 col = mix(float3(0.030, 0.036, 0.070), float3(0.010, 0.014, 0.034), smoothstep(-1.0, 1.0, p.y));
     col += ember * 0.10 * exp(-ds * 1.1);
     col += gold * 0.05 * smoothstep(0.2, -1.1, p.y);
+    col += gold * 0.06 * flash * exp(-ds * 0.8);
     // faint stars, away from the sun
     {
         float2 g = p * 70.0;
@@ -1228,16 +1361,57 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
         float veil = smoothstep(0.45, 0.85, n) * smoothstep(-0.3, 0.8, p.y);
         col += mix(float3(0.10, 0.12, 0.25), ember * 0.5, smoothstep(1.6, 0.3, ds)) * veil * 0.09;
     }
+    // a star falling, every 7 s or so
+    {
+        float k = floor(t / 7.0);
+        float tt = t - k * 7.0;
+        if (tt < 0.9) {
+            float2 a = float2((hash21(float2(k, 1.0)) * 1.6 - 0.8) * aspect, 0.95 - hash21(float2(k, 2.0)) * 0.25);
+            float2 dir = normalize(float2(hash21(float2(k, 3.0)) > 0.5 ? 1.0 : -1.0, -0.38));
+            float2 head = a + dir * tt * 1.4;
+            float along = clamp(dot(p - head, -dir) / 0.3, 0.0, 1.0);
+            float dseg = sdSeg(p, head, head - dir * 0.3);
+            float life = smoothstep(0.0, 0.1, tt) * smoothstep(0.9, 0.6, tt);
+            col += mix(white, silver, along) * exp(-dseg * 700.0) * (1.0 - along) * life * 0.9;
+        }
+    }
     // shafts of light from the sun, slowly turning
     {
         float a = atan2(sp.y, sp.x);
         float rays = 0.5 + 0.5 * sin(a * 11.0 + t * 0.05) * sin(a * 17.0 - t * 0.04 + 1.3);
-        col += gold * 0.07 * pow(rays, 3.0) * exp(-ds * 0.9) * smoothstep(R, R * 2.5, ds);
+        col += gold * (0.07 + 0.05 * flash) * pow(rays, 3.0) * exp(-ds * 0.9) * smoothstep(R, R * 2.5, ds);
+    }
+    // the ring of sunlight, faint in the sky itself
+    col += gold * (exp(-pow((ds - front) / 0.006, 2.0)) * 0.1 + exp(-pow((ds - front) / 0.06, 2.0)) * 0.025)
+           * fade * smoothstep(R, R * 1.6, ds);
+
+    // ---- the planet: a dark curve along the foot of the sky, its air lit
+    // gold where the sun is low over it
+    {
+        float Rp = 5.5;
+        float2 C = float2(-aspect * 0.1, -0.9 - Rp);
+        float dp = length(p - C) - Rp;
+        float lit = exp(-length(p - float2(S.x, -0.88)) * 1.1);
+        float ground = smoothstep(px * 1.5, -px * 1.5, dp);
+        float3 night = mix(float3(0.008, 0.010, 0.022), float3(0.030, 0.026, 0.035), lit * smoothstep(-0.25, 0.0, dp));
+        col = mix(col, night, ground);
+        col += mix(ember, gold, 0.5) * exp(-max(dp, 0.0) * 22.0) * (0.03 + 0.45 * lit) * (1.0 - ground);
+        col += white * exp(-abs(dp) * 500.0) * (0.05 + 0.7 * lit);
+        col += gold * exp(-abs(dp) * 60.0) * (0.25 * lit + 0.2 * beads * lit) * (1.0 - ground);
+        // a few lights of cities on the night side
+        if (ground > 0.5) {
+            float2 g = p * 90.0;
+            float2 id = floor(g);
+            float h = hash21(id + 51.0);
+            if (h > 0.97 && dp > -0.18) {
+                float2 c = id + 0.5;
+                col += ember * exp(-length(g - c) * 4.0) * 0.4 * (0.6 + 0.4 * sin(t * 0.7 + h * 30.0));
+            }
+        }
     }
 
     // ---- the sun: a crescent, a moon sliding across it
     {
-        float2 M = S + float2(-0.055 + 0.02 * sin(t * 0.05), 0.045);
         float dm = length(p - M) - R * 0.97;
         float sun = smoothstep(px * 1.5, -px * 1.5, ds - R);
         float lit = sun * smoothstep(-px * 1.5, px * 1.5, dm);
@@ -1245,7 +1419,6 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
         col += ember * 0.25 * exp(-max(ds - R, 0.0) * 3.0);
         col = mix(col, float3(0.02, 0.03, 0.06), sun * (1.0 - lit));
         col += mix(gold, white, smoothstep(0.03, 0.0, dm)) * lit * 1.4;
-        // the moon's edge, silver, where it crosses the dark
         col += silver * 0.25 * smoothstep(px * 2.0, 0.0, abs(dm)) * sun * (1.0 - lit);
         // the corona's streamers, fraying out from the rim
         if (ds > R && ds < R * 3.2) {
@@ -1253,6 +1426,32 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
             float fray = vnoise(float2(a * 9.0, ds * 6.0 - t * 0.15)) * 0.6 + vnoise(float2(a * 23.0, t * 0.05)) * 0.4;
             float reach = (ds - R) / (R * (0.6 + 1.6 * fray));
             col += mix(white, gold, smoothstep(0.0, 0.6, reach)) * exp(-reach * 3.0) * smoothstep(0.35, 0.8, fray) * 0.35;
+        }
+        // Baily's beads on the edge, a breath before the diamond
+        if (beads > 0.01) {
+            // strung along the sun's edge from each tip, in the moon's shadow
+            float2 mu = normalize(M - S);
+            for (int i = 0; i < 8; i++) {
+                float fi = float(i);
+                float2 tip = i < 4 ? T1 : T2;
+                float a0 = atan2(tip.y - S.y, tip.x - S.x);
+                // step from the tip toward the covered side
+                float2 tdir = tip - S;
+                float side = sign(tdir.x * mu.y - tdir.y * mu.x);
+                float a = a0 + side * (0.05 + fmod(fi, 4.0) * 0.07);
+                float2 bp = S + float2(cos(a), sin(a)) * R * 1.005;
+                float flick = 0.6 + 0.4 * sin(t * 40.0 + fi * 2.3);
+                col += white * exp(-length(p - bp) * (320.0 - 60.0 * fract(fi * 0.618))) * beads * 1.6 * flick;
+                col += gold * exp(-length(p - bp) * 70.0) * beads * 0.3;
+            }
+        }
+        // the diamond ring: a blaze on the edge, and its streak across the lens
+        if (flash > 0.01) {
+            float2 dd = p - D;
+            col += white * exp(-length(dd) * 45.0) * flash * 2.0;
+            col += mix(white, gold, 0.4) * exp(-abs(dd.y) * 260.0) * exp(-abs(dd.x) * 1.8) * flash * 0.8;
+            col += white * exp(-abs(dd.x) * 300.0) * exp(-abs(dd.y) * 9.0) * flash * 0.5;
+            col += gold * exp(-length(dd) * 6.0) * flash * 0.3;
         }
     }
     // lens-flare ghosts, strung from the sun through the middle of the screen
@@ -1262,14 +1461,10 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
         float rg = 0.025 + 0.03 * fract(fg * 0.618 + 0.2);
         float dg = length(p - at) - rg;
         float3 tint = g % 2 == 0 ? gold : float3(0.55, 0.7, 1.0);
-        col += tint * (smoothstep(px * 3.0, 0.0, dg) * 0.6 + exp(-abs(dg) * 90.0) * 0.4) * 0.05;
-        col += tint * smoothstep(0.0, -rg, dg) * 0.025;
+        float gain = 0.05 + 0.25 * flash;
+        col += tint * (smoothstep(px * 3.0, 0.0, dg) * 0.6 + exp(-abs(dg) * 90.0) * 0.4) * gain;
+        col += tint * smoothstep(0.0, -rg, dg) * gain * 0.5;
     }
-
-    // ---- a ring of sunlight rolling out across the slates every 10 s
-    float wave = fract(t / 10.0);
-    float front = wave * 5.2;
-    float fade = 1.0 - smoothstep(0.6, 1.0, wave);
 
     // ---- the slates, far to near
     for (int l = 0; l < 3; l++) {
@@ -1286,10 +1481,21 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
         float2 b = float2(mix(0.16, 0.33, h2), mix(0.2, 0.36, h3));
         float2 c = (float2(hash21(id + 2.2), hash21(id + 4.4)) - 0.5) * (0.9 - 2.0 * b);
         c.y += 0.015 * sin(t * 0.35 + h * 6.28);
-        float2 x = fract(q) - 0.5 - c;
-        if (max(abs(x.x) - b.x, abs(x.y) - b.y) > 0.12) continue;
+        float2 x0 = fract(q) - 0.5 - c;
+        if (max(abs(x0.x) - b.x, abs(x0.y) - b.y) > 0.14) continue;
+        // each hangs at its own slight tilt, swaying a little
+        float2 x = rot(x0, (h3 - 0.5) * 0.09 + 0.012 * sin(t * 0.21 + h * 9.0));
 
-        float aa = px * scale * 1.2;
+        // where the slate is in the sky, and how the sun falls on it
+        float2 pw = p - x0 / scale;
+        float2 toSun = S - pw;
+        float dist = length(toSun);
+        float2 dir = toSun / max(dist, 1e-3);
+        float prox = exp(-dist * 1.2);
+        float band = exp(-pow((dist - front) / 0.22, 2.0)) * fade;
+
+        // the far ones are softer
+        float aa = px * scale * (1.2 + (2.0 - fl) * 0.8);
         float d = sdRoundBox(x, b, 0.035);
         // the bite, out of one corner
         float2 cs = float2(h2 > 0.5 ? 1.0 : -1.0, h3 > 0.5 ? 1.0 : -1.0);
@@ -1298,89 +1504,47 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
         float box = d;
         d = max(d, -db);
 
-        // where the slate is in the sky, and how the sun falls on it
-        float2 pw = p - x / scale;
-        float2 toSun = S - pw;
-        float dist = length(toSun);
-        float2 dir = toSun / max(dist, 1e-3);
-        float prox = exp(-dist * 1.2);
-        float band = exp(-pow((dist - front) / 0.22, 2.0)) * fade;
+        float fill = smoothstep(aa, -aa, d);
+
+        // its shadow, thrown away from the sun onto what's behind
+        if (l > 0) {
+            float dsh = sdRoundBox(x + dir * (0.022 + 0.01 * fl), b, 0.035);
+            // it fades out before the edge of the slate's cell, which is as
+            // far as this pixel can see it
+            float2 fq = abs(fract(q) - 0.5);
+            float reach = smoothstep(0.5, 0.42, max(fq.x, fq.y));
+            float sh = (1.0 - smoothstep(-0.02, 0.04, dsh)) * (1.0 - fill) * reach;
+            col *= 1.0 - sh * 0.45 * depth;
+        }
+
+        float edge = smoothstep(aa * 1.6, 0.0, abs(d));
+        float halo = exp(-max(d, 0.0) * scale / 0.05) * (1.0 - fill);
         float2 n = normalize(x / b + 1e-4);
         float face = clamp(dot(n, dir), 0.0, 1.0);
 
-        float fill = smoothstep(aa, -aa, d);
-        float edge = smoothstep(aa * 1.6, 0.0, abs(d));
-        float halo = exp(-max(d, 0.0) * scale / 0.05) * (1.0 - fill);
-
         // slate glass: lighter at the top, washed gold toward the sun and
-        // when the light rolls over it
+        // when the light rolls over it, a soft sheen across it
         float3 slate = mix(float3(0.030, 0.038, 0.070), float3(0.075, 0.088, 0.135), 0.5 + 0.5 * x.y / b.y);
         slate += mix(gold, ember, 0.3) * (0.035 + 0.38 * prox) * (0.65 + 0.35 * clamp(dot(x / b, dir), -1.0, 1.0));
         slate += gold * 0.5 * band;
-        float alpha = fill * mix(0.55, 0.88, depth);
-        // a soft sheen across the glass, from its top corner down
         float sheen = smoothstep(0.35, 0.0, abs(dot(x / b, normalize(float2(1.0, -1.3))) - 0.45));
         slate += silver * 0.025 * sheen;
+        float alpha = fill * mix(0.55, 0.88, depth);
         col = mix(col, slate * mix(0.75, 1.0, depth), alpha);
 
-        // What's on the slate, faint behind the glass, as on a panel: a
-        // header with a gold mark and a title, a hairline under it, a few
-        // rows with toggles and lines of text. Only on the nearer slates, and
-        // kept clear of the bite.
+        // what's on it, on the nearer ones, clear of the bite
         if (l > 0) {
             float inside = fill * smoothstep(0.0, 0.03, db) * (0.55 + 0.45 * depth);
             float glow = 0.5 + 1.2 * prox + 1.4 * band;
-            float ink = aa * 0.9;
-            float top = b.y - 0.045;
-            float left = -b.x + 0.045;
-            // the mark and the title
-            float mark = smoothstep(ink, -ink, length(x - float2(left, top)) - 0.012);
-            col += gold * mark * inside * 0.55 * glow;
-            float title = smoothstep(ink + 0.004, 0.0, sdSeg(x, float2(left + 0.04, top),
-                                                     float2(left + 0.04 + mix(0.08, 0.2, h3), top)) - 0.004);
-            col += white * title * inside * 0.16 * glow;
-            // the hairline under the header
-            float rule = smoothstep(ink, 0.0, abs(x.y - (top - 0.04))) * step(abs(x.x), b.x - 0.03);
-            col += silver * rule * inside * 0.08 * glow;
-            // rows
-            for (int k = 0; k < 4; k++) {
-                float fk = float(k);
-                float y = top - 0.1 - fk * 0.075;
-                if (y < -b.y + 0.05) break;
-                float hk = hash21(id + fk * 3.7 + fl);
-                float cell = sdRoundBox(x - float2(0.0, y), float2(b.x - 0.035, 0.026), 0.012);
-                col += silver * smoothstep(ink, -ink, cell) * inside * 0.018 * glow;
-                // a toggle, or a dot, at the start of the row
-                float2 knob = float2(left + 0.02, y);
-                float pill = sdRoundBox(x - knob, float2(0.022, 0.011), 0.011);
-                float on = step(0.5, hk);
-                col += mix(silver * 0.5, gold, on) * smoothstep(ink, -ink, pill) * inside * (0.08 + 0.12 * on) * glow;
-                // a line of text, and a shorter one under it now and then
-                float len = mix(0.07, b.x * 1.2, hk);
-                float text = smoothstep(ink + 0.003, 0.0, sdSeg(x, float2(left + 0.065, y + 0.006),
-                                                        float2(left + 0.065 + len, y + 0.006)) - 0.0035);
-                text += smoothstep(ink + 0.003, 0.0, sdSeg(x, float2(left + 0.065, y - 0.009),
-                                                   float2(left + 0.065 + len * 0.55, y - 0.009)) - 0.0025)
-                        * step(0.35, fract(hk * 7.0)) * 0.6;
-                col += silver * text * inside * 0.1 * glow;
-            }
+            float kind = hash21(id + 17.1 + fl);
+            col += slate_ink(x, b, kind, id + fl, aa * 0.9, t, gold, ember, silver, white) * inside * glow;
         }
-        // a constellation by the bite on a few, as on the Eclipse menus
-        if (h3 > 0.62) {
-            float2 o = cs * b * 0.62;
-            float2 s0 = o - cs * float2(0.06, 0.01), s1 = o - cs * float2(0.1, 0.05), s2 = o - cs * float2(0.16, 0.03);
-            float2 s3 = o - cs * float2(0.19, 0.08);
-            float lines = min(min(sdSeg(x, s0, s1), sdSeg(x, s1, s2)), sdSeg(x, s2, s3));
-            float stars = min(min(length(x - s0), length(x - s1)), min(length(x - s2), length(x - s3)));
-            float lit2 = fill * (0.6 + prox + band);
-            col += silver * smoothstep(aa, 0.0, lines) * 0.06 * lit2 * depth;
-            col += silver * smoothstep(aa * 2.5, 0.0, stars - 0.004) * 0.5 * lit2 * depth;
-        }
-
-        // the hairline: moonlight, warming to gold where it faces the sun
+        // the hairline: moonlight, warming to gold where it faces the sun,
+        // brightest along the top where the glass catches the sky
         float3 line = mix(silver * 0.55, gold, face * 0.6 + prox);
         float lightness = (0.3 + 0.9 * prox + 1.6 * band) * depth;
         col += line * edge * lightness;
+        col += white * edge * smoothstep(b.y * 0.3, b.y, x.y) * 0.18 * depth;
         col += gold * halo * (0.05 + 0.25 * band + 0.1 * prox) * depth;
         // the bite's edge is the moon's limb: gold
         float limb = smoothstep(aa * 1.6, 0.0, abs(db)) * step(box, 0.0);
@@ -1396,7 +1560,7 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
             col += gold * bead * halo * 0.5 * depth;
         }
         // a glint on the corner nearest the sun as the light passes
-        float2 near = sign(dir) * b;
+        float2 near = sign(rot(dir, (h3 - 0.5) * 0.09)) * b;
         col += white * exp(-length(x - near) * scale * 60.0) * band * 2.5 * depth;
     }
 

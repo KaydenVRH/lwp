@@ -34,13 +34,13 @@ VHS tracking), `eclipse` (totality: a black moon in a blazing, turning corona
 throwing shafts of light across the sky and now and then a billowing coronal
 mass ejection, a diamond ring with lens streak and flare ghosts, shadow bands
 rippling through the sunset round the horizon, a constellation, planets
-trailing light on their orbits, shooting stars), `solar-slate` (Eclipse's
-panels as a sky: tablets of slate glass at three depths, each bitten by a
-crescent and edged in moonlight warming to gold, round a low crescent sun;
-rings of sunlight roll out across them, washing each one gold, and beads of
-light run round their edges; behind the glass, faint panel contents — a gold
-mark and title, rows with toggles and text, a constellation by the bite; the
-sun's corona frays out round it and throws lens-flare ghosts), `abyss` (the deep sea: light shafts swaying
+trailing light on their orbits, shooting stars), `solar-slate` (Eclipse's panels as a sky: tablets of slate glass at three
+depths above the curve of a dark planet, tilted, casting shadows away from a
+low crescent sun, bitten by crescents and edged in moonlight warming to gold;
+behind the glass, faint panel contents — lists with toggles, calendars with
+today ringed, players with an eclipse for cover art; every 10 s Baily's beads
+and the diamond ring flash at the crescent's tips and a ring of sunlight rolls
+out, washing each slate gold; corona streamers, flare ghosts, falling stars), `abyss` (the deep sea: light shafts swaying
 down, caustics on the floor, glowing jellyfish drifting up, plankton and bubbles).
 
 A shader file only has to define the fragment stage — lwp supplies the vertex
