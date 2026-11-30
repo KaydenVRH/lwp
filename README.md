@@ -61,7 +61,7 @@ frame costs.
 | Built-in | |
 |---|---|
 | `stark` | A workshop hologram: a light-grid floor, a gyroscope of rings round a hex core, data panels and signal tears. |
-| `arcane` | An astrolabe sigil: rune rings turning against each other round a heptagram, gyroscope hoops with moons riding them, a heart pulsing through the rings, ley lines carrying comets in. |
+| `arcane` | An astrolabe sigil: rune rings turning against each other round a heptagram, gyroscope hoops with moons riding them, a heart pulsing through the rings, ley lines carrying comets in. It follows the pointer, and with kshell it answers the menus: a bolt to each one and a circle of runes behind it. |
 | `neon` | A synthwave city: a striped sun behind a skyline, a rolling grid floor, VHS tracking. |
 | `eclipse` (also `solar-slate`) | Slates of glass hung in a sky over a dark planet round a crescent sun, washed gold as rings of sunlight roll out every ten seconds; Baily's beads, the diamond ring, corona streamers, falling stars. |
 | `eclipse-classic` | Totality: a black moon in a blazing turning corona, coronal mass ejections, the diamond ring, shadow bands round the horizon, planets trailing light. |

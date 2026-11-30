@@ -47,12 +47,16 @@ struct Uniforms {
     float2 mouse;
     // a piece of the picture another program has lifted out (kshell pulling
     // a slate forward to become a menu): which cell of which layer, and the
-    // times it goes and comes back; pullLayer < 0 when nothing is
+    // times it goes and comes back; pullLayer < 0 when nothing is. Arcane
+    // reads it as a summoning instead (pullLayer 9): a menu centred at
+    // pullCell, pullSize its half-size, both in the shader's centred space
+    // (y up, the height spanning -1…1), opened at pullHide, closed at pullShow.
     float2 pullCell;
     float  pullLayer;
     float  pullHide;
     float  pullShow;
     float  pullPad;
+    float2 pullSize;
 };
 
 struct VOut {
@@ -81,12 +85,13 @@ struct Uniforms {
     pull_hide: f32,
     pull_show: f32,
     pull_pad: f32,
+    pull_size: [f32; 2],
 }
 
 impl Uniforms {
     fn new(resolution: [f32; 2], time: f32, frame: f32, mouse: [f32; 2]) -> Uniforms {
         Uniforms { resolution, time, frame, mouse, pull_cell: [0.0; 2], pull_layer: -1.0,
-                   pull_hide: 0.0, pull_show: 0.0, pull_pad: 0.0 }
+                   pull_hide: 0.0, pull_show: 0.0, pull_pad: 0.0, pull_size: [0.0; 2] }
     }
 }
 
@@ -95,32 +100,56 @@ impl Uniforms {
 /// on screen at any moment.
 pub const CLOCK_FILE: &str = "/tmp/lwp/clock";
 /// Where another program asks for a piece of the picture to be lifted out:
-/// `<layer> <cell x> <cell y> <hide at> <show at>` in the shader's own time.
+/// `<layer> <cell x> <cell y> <hide at> <show at> [<width> <height> [<x> <y>]]`
+/// in the shader's own time. The size is for a summoning; `x y` is the origin
+/// (AppKit points) of the one display it's for — without it, every display.
 pub const PULL_FILE: &str = "/tmp/lwp/pull";
 
 /// The pull request, re-read whenever its file changes.
 struct Pull {
     seen: Option<std::time::SystemTime>,
-    value: [f32; 5],
+    value: [f32; 7],
+    /// The display the request is for, if it names one.
+    display: Option<[f64; 2]>,
 }
 
 impl Pull {
     fn new() -> Pull {
-        Pull { seen: None, value: [-1.0, 0.0, 0.0, 0.0, 0.0] }
+        Pull { seen: None, value: Self::NONE, display: None }
+    }
+
+    const NONE: [f32; 7] = [-1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+
+    fn parse(text: &str) -> Option<[f32; 7]> {
+        let v: Vec<f32> = text.split_whitespace().filter_map(|w| w.parse().ok()).collect();
+        (v.len() >= 5).then(|| {
+            let size = if v.len() >= 7 { [v[5], v[6]] } else { [0.0, 0.0] };
+            [v[0], v[1], v[2], v[3], v[4], size[0], size[1]]
+        })
+    }
+
+    fn display(text: &str) -> Option<[f64; 2]> {
+        let v: Vec<f64> = text.split_whitespace().filter_map(|w| w.parse().ok()).collect();
+        (v.len() >= 9).then(|| [v[7], v[8]])
+    }
+
+    /// The request as the display at `origin` should see it.
+    fn for_display(&mut self, origin: [f64; 2]) -> [f32; 7] {
+        let value = self.poll();
+        match self.display {
+            Some(d) if (d[0] - origin[0]).abs() > 1.0 || (d[1] - origin[1]).abs() > 1.0 => Self::NONE,
+            _ => value,
+        }
     }
 
     /// A stat a frame; the file is only read when it has changed.
-    fn poll(&mut self) -> [f32; 5] {
+    fn poll(&mut self) -> [f32; 7] {
         let modified = std::fs::metadata(PULL_FILE).and_then(|m| m.modified()).ok();
         if modified != self.seen {
             self.seen = modified;
-            self.value = std::fs::read_to_string(PULL_FILE)
-                .ok()
-                .and_then(|text| {
-                    let v: Vec<f32> = text.split_whitespace().filter_map(|w| w.parse().ok()).collect();
-                    (v.len() >= 5).then(|| [v[0], v[1], v[2], v[3], v[4]])
-                })
-                .unwrap_or([-1.0, 0.0, 0.0, 0.0, 0.0]);
+            let text = std::fs::read_to_string(PULL_FILE).ok();
+            self.value = text.as_deref().and_then(Self::parse).unwrap_or(Self::NONE);
+            self.display = text.as_deref().and_then(Self::display);
         }
         self.value
     }
@@ -649,6 +678,13 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
 // Ley lines of light run in from the edges of the sky, carrying sparks into
 // it, and motes drift up past it like dust in a beam.
 //
+// It answers. The runes facing the pointer wake as it passes and the motes
+// lean in toward it. And when kshell opens a menu (a pull of layer 9: where,
+// how big, when it opened and closed), the heart flares and throws a bolt
+// along a ley line of its own to the menu, where a circle of runes writes
+// itself into the sky behind it, its seven nodes turning while the menu is
+// open; when the menu closes the circle unwinds and the light runs home.
+//
 // Written to be cheap: everything is evaluated in closed form at each pixel
 // (no loops over particles or trails, one octave of noise), and the sigil is
 // only worked out where it can be seen.
@@ -755,6 +791,24 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
     float2 q = p - E;
     float r = length(q);
 
+    // the pointer, in the same space
+    float2 m = (u.mouse / max(res, float2(1.0)) - 0.5) * float2(aspect, 1.0) * 2.0;
+    float dm = length(p - m);
+
+    // a menu being summoned: where, how big, when
+    bool summoned = abs(u.pullLayer - 9.0) < 0.5 && t > u.pullHide - 0.1 && t < u.pullShow + 1.2;
+    float2 C = u.pullCell;
+    float2 B = max(u.pullSize, float2(0.04));
+    float t0 = u.pullHide, t1 = u.pullShow;
+    // the heart flares as it casts, and again as the light comes home
+    float cast = 0.0;
+    if (summoned) {
+        // (branches, not step(): exp() of a close a long way off is inf, and
+        // inf * 0 paints the sigil black)
+        if (t > t0) cast += exp(-(t - t0) * 5.0);
+        if (t > t1 + 0.3) cast += exp(-(t - t1 - 0.3) * 5.0) * 0.7;
+    }
+
     // ---- the night: indigo, warming to violet round the sigil
     float3 col = mix(float3(0.016, 0.006, 0.034), float3(0.040, 0.016, 0.075), smoothstep(-1.0, 1.0, p.y));
     col += violet * 0.10 * exp(-r * 1.3);
@@ -834,6 +888,11 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
         float hx = star(q, 0.30, 6, 2, -t * 0.05);
         glow += hair(hx, px * 1.3) * 0.6 + exp(-hx * 65.0) * 0.12;
 
+        // the runes facing the pointer wake as it comes near, and the whole
+        // sigil flares as it casts
+        float facing = pow(max(dot(q / max(r, 1e-3), normalize(m - E + 1e-4)), 0.0), 10.0);
+        glow *= 1.0 + 0.9 * facing * exp(-max(length(m - E) - 0.9, 0.0) * 1.5) + 1.3 * exp(-dm * 5.0) + 1.2 * cast;
+
         float3 ink = mix(violet, rose, smoothstep(0.35, 0.95, r));
         col += ink * glow * pulse;
 
@@ -848,8 +907,8 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
         col += (spark * exp(-n1 * 12.0) + rose * exp(-n2 * 12.0)) * 0.1;
 
         // the heart: a white-hot core in a violet bloom
-        col += white * exp(-r * 38.0) * 1.3 * pulse;
-        col += violet * exp(-r * 7.0) * 0.45 * pulse;
+        col += white * exp(-r * 38.0) * (1.3 * pulse + 2.5 * cast);
+        col += violet * exp(-r * 7.0) * (0.45 * pulse + 0.6 * cast);
         col += rose * exp(-r * 3.0) * 0.08;
 
         // every eleven seconds a pulse of power rolls out through the rings
@@ -863,16 +922,101 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
         col += violet * exp(-(r - 1.05) * 4.0) * 0.015;
     }
 
-    // ---- motes drifting up, thicker round the sigil
+    // ---- the summoning
+    if (summoned) {
+        float3 ink = mix(violet, rose, 0.35);
+        float open = smoothstep(t0 + 0.2, t0 + 0.65, t);
+        float shut = smoothstep(t1, t1 + 0.4, t);
+        // the bolt's way: an arc from the heart to the menu, bowed upward
+        float2 dir = C - E;
+        float2 perp = normalize(float2(-dir.y, dir.x) + 1e-4);
+        if (perp.y < 0.0) perp = -perp;
+        float2 K = (E + C) * 0.5 + perp * length(dir) * 0.28;
+        float2 lo = min(min(E, C), K) - 0.2, hi = max(max(E, C), K) + 0.2;
+        if (all(p > lo) && all(p < hi)) {
+            // closest point on the curve, by ten chords
+            float d = 1e3, along = 0.0;
+            float2 a = E;
+            for (int i = 1; i <= 10; i++) {
+                float s = float(i) / 10.0;
+                float2 b = mix(mix(E, K, s), mix(K, C, s), s);
+                float2 pa = p - a, ba = b - a;
+                float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+                float dd = length(pa - ba * h);
+                if (dd < d) { d = dd; along = (float(i) - 1.0 + h) / 10.0; }
+                a = b;
+            }
+            // out: a comet from the heart, leaving the line lit behind it
+            float head = smoothstep(t0, t0 + 0.28, t);
+            float lit = step(along, head) * exp(-(head - along) * 4.0) * (1.0 - smoothstep(t0 + 0.3, t0 + 1.4, t));
+            // held: a faint thread feeding the circle, sparks running along it
+            float feed = open * (1.0 - shut) * (0.12 + 0.5 * exp(-fract(along * 3.0 - t * 0.9) * 8.0));
+            // home: the comet runs back as the menu closes
+            float back = 1.0 - smoothstep(t1, t1 + 0.3, t);
+            float ret = step(t1, t) * step(back, along) * exp(-(along - back) * 4.0) * (1.0 - smoothstep(t1 + 0.3, t1 + 0.6, t));
+            float line = lit + feed + ret;
+            col += ink * (hair(d, px * 1.8) * 1.0 + exp(-d * 60.0) * 0.35 + exp(-d * 14.0) * 0.08) * line;
+            col += white * hair(d, px * 0.9) * (lit + ret) * 0.6;
+            // the comets' heads
+            for (int k = 0; k < 2; k++) {
+                float s = k == 0 ? head : back;
+                float on = k == 0 ? step(t0, t) * (1.0 - step(0.999, head)) : step(t1, t) * step(0.001, back);
+                float2 hp = mix(mix(E, K, s), mix(K, C, s), s);
+                float hd = length(p - hp);
+                col += (white * exp(-hd * 70.0) * 2.0 + spark * exp(-hd * 14.0) * 0.45 + violet * exp(-hd * 5.0) * 0.12) * on;
+            }
+        }
+
+        // the circle behind the menu, a little wider than its corners
+        float2 qc = p - C;
+        float rr = length(qc);
+        float Rc = length(B) * 1.04 + 0.05;
+        if (rr > Rc * 0.75 && rr < Rc * 1.3) {
+            float ang = atan2(qc.y, qc.x);
+            // it writes itself both ways from where the bolt struck, and
+            // unwinds back to that point
+            float a0 = atan2(-dir.y, -dir.x);
+            float from = abs(fract((ang - a0) / 6.2831853 + 0.5) - 0.5) * 2.0;
+            float drawn = open * (1.0 - shut);
+            float shown = smoothstep(drawn, drawn - 0.04, from) * step(0.001, drawn);
+            float breathe = 0.8 + 0.2 * sin(t * 1.6);
+            float g = 0.0;
+            g += hair(abs(rr - Rc), px * 1.5) * 0.9 + exp(-abs(rr - Rc) * 40.0) * 0.18;
+            g += hair(abs(rr - Rc * 0.93), px * 1.2) * 0.55;
+            g += runeBand(rr, ang, Rc * 0.935, Rc * 0.995, max(18.0, floor(Rc * 70.0)), t * 0.02, 300.0, t) * 0.8;
+            // seven nodes riding outside it, turning
+            float spin = t * 0.08 + 0.6 * (1.0 - open);
+            float step7 = 6.2831853 / 7.0;
+            float k7 = floor((ang - spin) / step7 + 0.5);
+            float2 node = float2(cos(spin + k7 * step7), sin(spin + k7 * step7)) * Rc * 1.12;
+            float dn = length(qc - node);
+            g += hair(abs(dn - 0.012), px * 1.2) * 0.8 + exp(-dn * 70.0) * 0.5;
+            g += hair(abs(rr - Rc * 1.12), px) * 0.18;
+            col += mix(violet, rose, smoothstep(Rc * 0.9, Rc * 1.15, rr)) * g * shown * breathe;
+            // where the bolt struck, a ring of light rolls out
+            float since = t - (t0 + 0.28);
+            if (since > 0.0) {
+                float wr = Rc * (0.75 + since * 1.6);
+                col += mix(white, violet, 0.5) * exp(-abs(rr - wr) * 55.0) * exp(-since * 4.0) * 0.8;
+            }
+        }
+    }
+
+    // where the pointer is, a faint glow
+    col += mix(violet, spark, 0.3) * exp(-dm * 12.0) * 0.05;
+
+    // ---- motes drifting up, thicker round the sigil, leaning toward the
+    // pointer
     {
-        float2 mp = p * 11.0;
+        float2 pm = p + (m - p) * 0.22 * exp(-dm * 2.5);
+        float2 mp = pm * 11.0;
         mp.y -= t * 0.9;
         mp.x += sin(p.y * 2.5 + t * 0.5) * 0.5;
         float2 id = floor(mp);
         float h = hash21(id + 7.0);
         float2 d2 = fract(mp) - 0.5 - (float2(hash21(id + 2.7), hash21(id + 9.1)) - 0.5) * 0.7;
         float d = length(d2);
-        float near = exp(-r * 1.4);
+        float near = exp(-r * 1.4) + 0.8 * exp(-dm * 3.0);
         float keep = step(1.0 - (0.06 + 0.5 * near), h);
         float tw = 0.5 + 0.5 * sin(t * (2.0 + h * 5.0) + h * 50.0);
         float3 tint = h > 0.985 ? spark : (h > 0.93 ? rose : violet);
@@ -3226,16 +3370,15 @@ pub fn check_with_pixels(
 
         let mut uniforms = Uniforms::new([width as f32, height as f32], time, 1.0,
                                          [mouse[0] * width as f32, mouse[1] * height as f32]);
-        // LWP_PULL="<layer> <cell x> <cell y> <hide at> <show at>" renders the
-        // frame with that piece lifted out, as a running wallpaper would
-        if let Ok(spec) = std::env::var("LWP_PULL") {
-            let v: Vec<f32> = spec.split_whitespace().filter_map(|w| w.parse().ok()).collect();
-            if v.len() >= 5 {
-                uniforms.pull_layer = v[0];
-                uniforms.pull_cell = [v[1], v[2]];
-                uniforms.pull_hide = v[3];
-                uniforms.pull_show = v[4];
-            }
+        // LWP_PULL="<layer> <cell x> <cell y> <hide at> <show at> [<w> <h>]"
+        // renders the frame with that request in force, as a running
+        // wallpaper would
+        if let Some(v) = std::env::var("LWP_PULL").ok().and_then(|spec| Pull::parse(&spec)) {
+            uniforms.pull_layer = v[0];
+            uniforms.pull_cell = [v[1], v[2]];
+            uniforms.pull_hide = v[3];
+            uniforms.pull_show = v[4];
+            uniforms.pull_size = [v[5], v[6]];
         }
         let cb = encode_frame(&gpu, &texture, &uniforms)?;
         cb.commit();
@@ -3490,11 +3633,13 @@ fn spawn_renderer(gpu: Arc<Gpu>, layer: LayerRef, size: [f64; 2], map: PointerMa
                     mouse[1] += (target[1] - mouse[1]) * ease;
                 }
                 let mut uniforms = Uniforms::new(res, start.elapsed().as_secs_f32(), frame as f32, mouse);
-                let [layer_no, cx, cy, hide, show] = pull.poll();
+                let [layer_no, cx, cy, hide, show, w, h] =
+                    pull.for_display([map.frame.origin.x, map.frame.origin.y]);
                 uniforms.pull_layer = layer_no;
                 uniforms.pull_cell = [cx, cy];
                 uniforms.pull_hide = hide;
                 uniforms.pull_show = show;
+                uniforms.pull_size = [w, h];
                 match encode_frame(&gpu, &texture, &uniforms) {
                     Ok(cb) => {
                         let _: () = msg_send![&*cb, presentDrawable: &*drawable];
@@ -3646,6 +3791,18 @@ pub fn write_bmp(path: &std::path::Path, pixels: &[u8], width: u32, height: u32)
 #[cfg(test)]
 mod cover_tests {
     use super::*;
+
+    #[test]
+    fn pull_requests_with_and_without_a_size_and_a_display() {
+        // Eclipse's: five numbers, every display
+        assert_eq!(Pull::parse("1 3 -2 10 20"), Some([1.0, 3.0, -2.0, 10.0, 20.0, 0.0, 0.0]));
+        assert_eq!(Pull::display("1 3 -2 10 20"), None);
+        // a summoning: a size, and the display it's for
+        let text = "9 -0.5 0.25 10 1e+09 0.4 0.3 1920 0";
+        assert_eq!(Pull::parse(text), Some([9.0, -0.5, 0.25, 10.0, 1e9, 0.4, 0.3]));
+        assert_eq!(Pull::display(text), Some([1920.0, 0.0]));
+        assert_eq!(Pull::parse("garbage"), None);
+    }
 
     #[test]
     fn parses_cover_requests() {
