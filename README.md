@@ -133,7 +133,8 @@ opened at `hide at` and closed at `show at`. (`LWP_PULL="…"` does the same for
 (unix seconds, when the bands were taken), then 32 f32 bands, 0…1, lowest
 first. Shaders read them as `u.spectrum[k / 4][k % 4]`; bands older than about
 half a second fade to nothing. `eclipse` draws them as a ring of gold
-filaments round the sun. (`LWP_SPECTRUM="…"` sets them for `shader-check`.)
+filaments round the sun; `arcane` as the sigil's ring of ticks reaching out,
+its runes glowing and its heart swelling on the bass. (`LWP_SPECTRUM="…"` sets them for `shader-check`.)
 
 **`/tmp/lwp/cover`** — `<seq> <level> <matte> <until> <x> <y>`: raise the
 wallpaper over the windows of the display whose frame starts at `x y` (AppKit

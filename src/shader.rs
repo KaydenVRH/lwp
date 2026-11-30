@@ -781,6 +781,15 @@ static float rune(float2 uv, float seed) {
     return d;
 }
 
+// The music at an angle round the sigil (radians, from +x): bass at the top,
+// the treble round both sides to the bottom. 0 when nothing is playing.
+static float music(constant float4 *bands, float a) {
+    float s = fract((a - 1.5707963) / 6.2831853);
+    float k = floor(s * 64.0);
+    int i = int(k < 32.0 ? k : 63.0 - k);
+    return bands[i / 4][i % 4];
+}
+
 // A band of runes between radii r0 and r1, n to the turn, turning.
 static float runeBand(float r, float a, float r0, float r1, float n, float turn, float seed, float t) {
     if (r < r0 || r > r1) return 0.0;
@@ -899,8 +908,12 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
 
     // ---- the sigil
     float pulse = 0.85 + 0.15 * sin(t * 1.4);
-    if (r < 1.05) {
+    // the bass, for the heart
+    float bass = (u.spectrum[0][0] + u.spectrum[0][1] + u.spectrum[0][2] + u.spectrum[0][3]) * 0.25;
+    if (r < 1.12) {
         float a = atan2(q.y, q.x);
+        // the music where this point is round the sigil
+        float tune = music(u.spectrum, a);
         float glow = 0.0;
         // rings
         glow += hair(abs(r - 0.86), px * 1.6) * 0.9 + exp(-abs(r - 0.86) * 45.0) * 0.18;
@@ -913,12 +926,18 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
             float x = a / 6.2831853 * 120.0 + t * 0.004;
             float tk = fract(x);
             float major = step(fmod(floor(x) + 120.0, 6.0), 0.5);
-            float len = mix(0.025, 0.045, major);
+            // with music, each tick reaches out with its band: the ring of
+            // ticks is the visualiser, white-hot at the tips
+            float tickAngle = (floor(x) + 0.5 - t * 0.004) / 120.0 * 6.2831853;
+            float v = music(u.spectrum, tickAngle);
+            float len = mix(0.025, 0.045, major) + 0.17 * v;
             float d = abs(tk - 0.5) * r * 6.2831853 / 120.0;
-            glow += hair(d, px * 1.0) * step(0.86, r) * step(r, 0.86 + len) * 0.7;
+            float on = hair(d, px * (1.0 + v)) * step(0.86, r) * step(r, 0.86 + len);
+            glow += on * (0.7 + 0.8 * v);
+            col += white * on * v * smoothstep(0.86 + len * 0.55, 0.86 + len, r) * 0.9;
         }
         // rune bands, turning opposite ways
-        glow += runeBand(r, a, 0.66, 0.80, 44.0, t * 0.012, 0.0, t);
+        glow += runeBand(r, a, 0.66, 0.80, 44.0, t * 0.012, 0.0, t) * (1.0 + 1.6 * tune);
         glow += runeBand(r, a, 0.32, 0.42, 22.0, -t * 0.02, 100.0, t) * 0.9;
         // a heptagram, and a hexagram inside it, turning slowly
         float st = star(q, 0.64, 7, 3, t * 0.03);
@@ -945,8 +964,8 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
         col += (spark * exp(-n1 * 12.0) + rose * exp(-n2 * 12.0)) * 0.1;
 
         // the heart: a white-hot core in a violet bloom
-        col += white * exp(-r * 38.0) * (1.3 * pulse + 2.5 * cast);
-        col += violet * exp(-r * 7.0) * (0.45 * pulse + 0.6 * cast);
+        col += white * exp(-r * 38.0) * (1.3 * pulse + 2.5 * cast + 1.2 * bass);
+        col += violet * exp(-r * 7.0) * (0.45 * pulse + 0.6 * cast + 0.5 * bass);
         col += rose * exp(-r * 3.0) * 0.08;
 
         // every eleven seconds a pulse of power rolls out through the rings
@@ -957,7 +976,7 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
         // and the rings it crosses flare
         col += ink * glow * exp(-abs(r - wr) * 12.0) * wf * 1.2;
     } else {
-        col += violet * exp(-(r - 1.05) * 4.0) * 0.015;
+        col += violet * exp(-(r - 1.12) * 4.0) * 0.015;
     }
 
     // ---- the summoning
