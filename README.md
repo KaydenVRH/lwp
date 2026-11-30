@@ -96,6 +96,26 @@ struct Uniforms {
 `set-shader` compiles the shader *before* it stops whatever is playing, so a broken
 file cannot leave you with a black desktop.
 
+## Talking to other programs
+
+A running shader wallpaper publishes its clock and takes two requests, each a
+one-line file it re-reads when it changes:
+
+- `/tmp/lwp/clock` — `<unix seconds at time zero> <name> <pid> cover`, so a
+  program can work out what is on screen at any moment. `cover` says the
+  wallpaper answers cover requests.
+- `/tmp/lwp/pull` — `<layer> <cell x> <cell y> <hide at> <show at>`: lift one of
+  the Eclipse sky's slates out of the picture for a while (kshell flies a copy
+  of it forward as a menu).
+- `/tmp/lwp/cover` — `<seq> <level> <matte> <until> <x> <y>`: raise the
+  wallpaper over the windows of the display whose frame starts at `x y` (AppKit
+  points) to window level `level`, until unix time `until` at the latest, with
+  a flat backdrop where it was (`matte` 0 none, 1 black, 2 white). `level 0`
+  puts it back. lwp writes `<seq>` to `/tmp/lwp/cover-ack` once it has. kshell
+  uses this to slide windows over a wallpaper that keeps moving while it
+  switches workspaces underneath, and the black and white backdrops to separate
+  translucent windows from what is behind them.
+
 ## Checking a shader from a terminal
 
 ```sh
@@ -113,6 +133,7 @@ composition can be judged without a screenshot.
 ## State
 
     /tmp/lwp/pid              worker pid
+    /tmp/lwp/clock, pull, cover, cover-ack   see "Talking to other programs"
     /tmp/lwp/current_video.txt   what is playing
     /tmp/lwp/lwp.log          worker stderr
     ~/.lwp/config.json        last wallpaper + kind, replayed by autostart

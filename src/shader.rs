@@ -126,6 +126,150 @@ impl Pull {
     }
 }
 
+/// Where another program asks the wallpaper to cover one display's windows for
+/// a moment: `<seq> <level> <matte> <until> <x> <y>`. The wallpaper window
+/// rises to window level `level` over the display whose frame starts at
+/// `x y` (AppKit points), until unix time `until` at the latest — so a
+/// program that dies mid-request can't leave the desktop covered. `matte` puts
+/// a flat backdrop where the wallpaper was: 0 none, 1 black, 2 white. A
+/// translucent window composited over black and then white gives up exactly
+/// how see-through each of its pixels is.
+///
+/// kshell uses this to slide pictures of windows over a wallpaper that keeps
+/// moving while it switches workspaces underneath.
+pub const COVER_FILE: &str = "/tmp/lwp/cover";
+/// The `<seq>` of the last cover request carried out.
+pub const COVER_ACK_FILE: &str = "/tmp/lwp/cover-ack";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CoverRequest {
+    seq: u64,
+    level: isize,
+    matte: u8,
+    until: f64,
+    origin: [f64; 2],
+}
+
+impl CoverRequest {
+    fn parse(text: &str) -> Option<CoverRequest> {
+        let v: Vec<&str> = text.split_whitespace().collect();
+        if v.len() < 6 {
+            return None;
+        }
+        Some(CoverRequest {
+            seq: v[0].parse().ok()?,
+            level: v[1].parse().ok()?,
+            matte: v[2].parse().ok()?,
+            until: v[3].parse().ok()?,
+            origin: [v[4].parse().ok()?, v[5].parse().ok()?],
+        })
+    }
+
+    /// What a display should show at `now`: the wallpaper's level and the
+    /// matte behind it.
+    fn for_display(request: Option<CoverRequest>, origin: [f64; 2], now: f64) -> (isize, u8) {
+        match request {
+            Some(r)
+                if r.level != 0
+                    && now < r.until
+                    && (r.origin[0] - origin[0]).abs() < 1.0
+                    && (r.origin[1] - origin[1]).abs() < 1.0 =>
+            {
+                (r.level, r.matte)
+            }
+            _ => (WINDOW_LEVEL, 0),
+        }
+    }
+}
+
+/// Carries out cover requests from the main thread, where windows live.
+struct Cover {
+    seen: Option<std::time::SystemTime>,
+    request: Option<CoverRequest>,
+    /// Per display: the level and matte currently shown.
+    shown: Vec<(isize, u8)>,
+    mattes: Vec<Option<Retained<NSWindow>>>,
+}
+
+impl Cover {
+    fn new(displays: usize) -> Cover {
+        Cover {
+            seen: None,
+            request: None,
+            shown: vec![(WINDOW_LEVEL, 0); displays],
+            mattes: (0..displays).map(|_| None).collect(),
+        }
+    }
+
+    unsafe fn poll(&mut self, mtm: MainThreadMarker, windows: &[Arc<ScreenWindow>]) {
+        let modified = std::fs::metadata(COVER_FILE).and_then(|m| m.modified()).ok();
+        let changed = modified != self.seen;
+        if changed {
+            self.seen = modified;
+            self.request = std::fs::read_to_string(COVER_FILE).ok().and_then(|t| CoverRequest::parse(&t));
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(0.0);
+        for (i, w) in windows.iter().enumerate() {
+            let want = CoverRequest::for_display(self.request, [w.frame.origin.x, w.frame.origin.y], now);
+            let (level, matte) = self.shown[i];
+            // The matte sits just above the wallpaper's own level: going up,
+            // the wallpaper must be out of its way first, and coming down the
+            // matte must be gone first — or the desktop flashes black or white.
+            let rising = want.0 > level;
+            if rising {
+                w.window.setLevel(want.0);
+            }
+            if want.1 != matte {
+                if want.1 == 0 {
+                    if let Some(m) = &self.mattes[i] {
+                        m.orderOut(None);
+                    }
+                } else {
+                    let m = self.mattes[i].get_or_insert_with(|| create_matte(mtm, w.frame));
+                    let colour = if want.1 == 2 { NSColor::whiteColor() } else { NSColor::blackColor() };
+                    m.setBackgroundColor(Some(&colour));
+                    m.orderFrontRegardless();
+                }
+            }
+            if !rising && want.0 != level {
+                w.window.setLevel(want.0);
+            }
+            self.shown[i] = want;
+        }
+        if changed {
+            if let Some(r) = self.request {
+                let _ = std::fs::write(COVER_ACK_FILE, format!("{}\n", r.seq));
+            }
+        }
+    }
+}
+
+/// A flat backdrop just above the wallpaper's own level, for while the
+/// wallpaper is raised.
+unsafe fn create_matte(mtm: MainThreadMarker, frame: NSRect) -> Retained<NSWindow> {
+    let win: Retained<NSWindow> = msg_send![
+        NSWindow::alloc(mtm),
+        initWithContentRect: frame,
+        styleMask: NSWindowStyleMask::Borderless,
+        backing: NSBackingStoreType::Buffered,
+        defer: false,
+    ];
+    win.setReleasedWhenClosed(false);
+    win.setTitle(&NSString::from_str("Live Wallpaper Matte"));
+    win.setOpaque(true);
+    win.setLevel(WINDOW_LEVEL + 1);
+    win.setCollectionBehavior(
+        NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::Stationary
+            | NSWindowCollectionBehavior::IgnoresCycle,
+    );
+    win.setIgnoresMouseEvents(true);
+    win
+}
+
 unsafe impl Send for Gpu {}
 unsafe impl Sync for Gpu {}
 
@@ -3390,7 +3534,9 @@ pub fn run(source: &str, name: &str, _hide_icons: bool) -> Result<(), String> {
         .unwrap_or(0.0);
     let _ = std::fs::create_dir_all("/tmp/lwp");
     let _ = std::fs::remove_file(PULL_FILE);
-    let _ = std::fs::write(CLOCK_FILE, format!("{epoch:.4} {name} {}\n", std::process::id()));
+    let _ = std::fs::remove_file(COVER_FILE);
+    // `cover`: this wallpaper answers cover requests.
+    let _ = std::fs::write(CLOCK_FILE, format!("{epoch:.4} {name} {} cover\n", std::process::id()));
 
     // The first screen is the main display, whose top edge Core Graphics
     // measures from.
@@ -3404,10 +3550,13 @@ pub fn run(source: &str, name: &str, _hide_icons: bool) -> Result<(), String> {
         spawn_renderer(gpu.clone(), LayerRef(w.layer.0.clone()), w.size, map, start);
     }
 
+    let mut cover = Cover::new(windows.len());
     let run_loop = NSRunLoop::currentRunLoop();
     while !SHOULD_QUIT.load(Ordering::SeqCst) {
-        let limit = NSDate::dateWithTimeIntervalSinceNow(0.1);
+        // Short turns: a cover request is waited on, and a stat is cheap.
+        let limit = NSDate::dateWithTimeIntervalSinceNow(0.004);
         run_loop.runUntilDate(&limit);
+        unsafe { cover.poll(mtm, &windows) };
     }
 
     for w in windows.drain(..) {
@@ -3454,4 +3603,27 @@ pub fn write_bmp(path: &std::path::Path, pixels: &[u8], width: u32, height: u32)
         }
     }
     std::fs::write(path, out)
+}
+
+#[cfg(test)]
+mod cover_tests {
+    use super::*;
+
+    #[test]
+    fn parses_cover_requests() {
+        let r = CoverRequest::parse("7 14 2 1000.5 0 0\n").unwrap();
+        assert_eq!(r, CoverRequest { seq: 7, level: 14, matte: 2, until: 1000.5, origin: [0.0, 0.0] });
+        assert!(CoverRequest::parse("7 14 2").is_none());
+        assert!(CoverRequest::parse("").is_none());
+    }
+
+    #[test]
+    fn covers_only_its_display_and_only_until_it_expires() {
+        let r = CoverRequest::parse("1 14 1 100 0 0");
+        assert_eq!(CoverRequest::for_display(r, [0.0, 0.0], 50.0), (14, 1));
+        assert_eq!(CoverRequest::for_display(r, [1470.0, 0.0], 50.0), (WINDOW_LEVEL, 0));
+        assert_eq!(CoverRequest::for_display(r, [0.0, 0.0], 150.0), (WINDOW_LEVEL, 0));
+        let off = CoverRequest::parse("2 0 0 100 0 0");
+        assert_eq!(CoverRequest::for_display(off, [0.0, 0.0], 50.0), (WINDOW_LEVEL, 0));
+    }
 }
