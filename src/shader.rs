@@ -3295,14 +3295,71 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
     ),
 ];
 
+/// Arcane's colour variants: the same astrolabe, recoloured. Each swaps the
+/// shader's palette lines (its glow, its highlight, its sparks, its white and
+/// its night) for its own.
+const ARCANE_PALETTE: [&str; 5] = [
+    "float3 violet = float3(0.71, 0.42, 1.00);",
+    "float3 rose   = float3(1.00, 0.48, 0.85);",
+    "float3 spark  = float3(0.55, 0.95, 1.00);",
+    "float3 white  = float3(1.00, 0.95, 1.00);",
+    "mix(float3(0.016, 0.006, 0.034), float3(0.040, 0.016, 0.075),",
+];
+
+const ARCANE_VARIANTS: [(&str, [&str; 5]); 2] = [
+    // Bloodmoon: crimson spellfire on a wine-dark night, amber highlights,
+    // lilac sparks.
+    (
+        "arcane-bloodmoon",
+        [
+            "float3 violet = float3(1.00, 0.31, 0.43);",
+            "float3 rose   = float3(1.00, 0.72, 0.42);",
+            "float3 spark  = float3(0.73, 0.55, 1.00);",
+            "float3 white  = float3(1.00, 0.95, 0.93);",
+            "mix(float3(0.034, 0.005, 0.012), float3(0.078, 0.014, 0.030),",
+        ],
+    ),
+    // Verdant: fey jade on a forest night, gold highlights, rose sparks.
+    (
+        "arcane-verdant",
+        [
+            "float3 violet = float3(0.25, 0.88, 0.63);",
+            "float3 rose   = float3(0.96, 0.78, 0.42);",
+            "float3 spark  = float3(1.00, 0.62, 0.81);",
+            "float3 white  = float3(0.95, 1.00, 0.96);",
+            "mix(float3(0.005, 0.026, 0.018), float3(0.014, 0.062, 0.044),",
+        ],
+    ),
+];
+
+/// The variants' sources, built from Arcane's once and kept for the life of
+/// the process.
+fn arcane_variant(name: &str) -> Option<&'static str> {
+    static BUILT: std::sync::OnceLock<Vec<(&'static str, &'static str)>> = std::sync::OnceLock::new();
+    let built = BUILT.get_or_init(|| {
+        let base = BUILTINS.iter().find(|(n, _)| *n == "arcane").map(|(_, s)| *s).unwrap_or("");
+        ARCANE_VARIANTS
+            .iter()
+            .map(|(n, lines)| {
+                let mut src = base.to_string();
+                for (from, to) in ARCANE_PALETTE.iter().zip(lines.iter()) {
+                    src = src.replace(from, to);
+                }
+                (*n, &*Box::leak(src.into_boxed_str()))
+            })
+            .collect()
+    });
+    built.iter().find(|(n, _)| *n == name).map(|(_, s)| *s)
+}
+
 pub fn builtin_source(name: &str) -> Option<&'static str> {
     // Solar Slate became Eclipse's wallpaper, and kept its own name too.
     let name = if name == "solar-slate" { "eclipse" } else { name };
-    BUILTINS.iter().find(|(n, _)| *n == name).map(|(_, s)| *s)
+    BUILTINS.iter().find(|(n, _)| *n == name).map(|(_, s)| *s).or_else(|| arcane_variant(name))
 }
 
 pub fn builtin_names() -> Vec<&'static str> {
-    BUILTINS.iter().map(|(n, _)| *n).collect()
+    BUILTINS.iter().map(|(n, _)| *n).chain(ARCANE_VARIANTS.iter().map(|(n, _)| *n)).collect()
 }
 
 // ---- pipeline -------------------------------------------------------------
@@ -3921,5 +3978,19 @@ mod cover_tests {
         assert_eq!(CoverRequest::for_display(r, [0.0, 0.0], 150.0), (WINDOW_LEVEL, 0));
         let off = CoverRequest::parse("2 0 0 100 0 0");
         assert_eq!(CoverRequest::for_display(off, [0.0, 0.0], 50.0), (WINDOW_LEVEL, 0));
+    }
+
+    #[test]
+    fn arcane_variants_recolour_every_palette_line() {
+        let base = builtin_source("arcane").unwrap();
+        for line in ARCANE_PALETTE {
+            assert_eq!(base.matches(line).count(), 1, "arcane no longer has `{line}`");
+        }
+        for (name, lines) in ARCANE_VARIANTS {
+            let src = builtin_source(name).unwrap();
+            assert!(builtin_names().contains(&name));
+            for line in ARCANE_PALETTE { assert!(!src.contains(line), "{name} kept `{line}`"); }
+            for line in lines { assert!(src.contains(line)); }
+        }
     }
 }
