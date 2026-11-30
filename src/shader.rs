@@ -3510,7 +3510,10 @@ fn spawn_renderer(gpu: Arc<Gpu>, layer: LayerRef, size: [f64; 2], map: PointerMa
 
 pub fn run(source: &str, name: &str, _hide_icons: bool) -> Result<(), String> {
     unsafe {
-        libc::signal(libc::SIGTERM, sigterm_handler as *const () as usize);
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = sigterm_handler as usize;
+        action.sa_flags = libc::SA_SIGINFO;
+        libc::sigaction(libc::SIGTERM, &action, std::ptr::null_mut());
     }
 
     let gpu = Arc::new(build_gpu(source)?);
@@ -3558,6 +3561,7 @@ pub fn run(source: &str, name: &str, _hide_icons: bool) -> Result<(), String> {
         run_loop.runUntilDate(&limit);
         unsafe { cover.poll(mtm, &windows) };
     }
+    record_stop();
 
     for w in windows.drain(..) {
         unsafe {
@@ -3569,8 +3573,42 @@ pub fn run(source: &str, name: &str, _hide_icons: bool) -> Result<(), String> {
     Ok(())
 }
 
-extern "C" fn sigterm_handler(_: i32) {
+extern "C" fn sigterm_handler(_: i32, info: *mut libc::siginfo_t, _: *mut c_void) {
+    let sender = if info.is_null() { 0 } else { unsafe { (*info).si_pid } };
+    STOPPED_BY.store(sender, Ordering::SeqCst);
     SHOULD_QUIT.store(true, Ordering::SeqCst);
+}
+
+/// Who sent the SIGTERM that is stopping the wallpaper.
+static STOPPED_BY: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// Where each stop is recorded, with what sent it: a wallpaper that keeps
+/// disappearing can be traced to whatever is stopping it.
+pub const EXITS_FILE: &str = "/tmp/lwp/exits.log";
+
+fn record_stop() {
+    let sender = STOPPED_BY.load(Ordering::SeqCst);
+    let who = std::process::Command::new("ps")
+        .args(["-o", "command=", "-p", &sender.to_string()])
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+    let parent = std::process::Command::new("ps")
+        .args(["-o", "ppid=", "-p", &sender.to_string()])
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let line = format!("{now} pid {} stopped by {sender} ({who}) parent {parent}\n", std::process::id());
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(EXITS_FILE) {
+        let _ = f.write_all(line.as_bytes());
+    }
 }
 
 #[allow(dead_code)]
