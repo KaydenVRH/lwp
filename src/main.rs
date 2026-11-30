@@ -454,8 +454,26 @@ fn autostart_plist() -> PathBuf {
         .join("com.lwp.wallpaper.plist")
 }
 
-pub fn cmd_autostart_on_inner() -> String {
+/// This binary's path as a login item should remember it: under Homebrew,
+/// `…/opt/lwp/bin/lwp`, which follows upgrades, rather than the versioned
+/// `…/Cellar/lwp/<version>/bin/lwp`, which the next upgrade deletes.
+fn stable_exe() -> PathBuf {
     let exe = std::env::current_exe().unwrap();
+    let text = exe.to_string_lossy().to_string();
+    if let Some(at) = text.find("/Cellar/lwp/") {
+        let rest = &text[at + "/Cellar/lwp/".len()..];
+        if let Some(slash) = rest.find('/') {
+            let stable = PathBuf::from(format!("{}/opt/lwp{}", &text[..at], &rest[slash..]));
+            if stable.exists() {
+                return stable;
+            }
+        }
+    }
+    exe
+}
+
+pub fn cmd_autostart_on_inner() -> String {
+    let exe = stable_exe();
     let plist = autostart_plist();
     fs::create_dir_all(plist.parent().unwrap()).ok();
     let content = format!(
