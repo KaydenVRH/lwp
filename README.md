@@ -129,6 +129,12 @@ its half-size (both in the shader's centred space, the height spanning -1…1),
 opened at `hide at` and closed at `show at`. (`LWP_PULL="…"` does the same for
 `shader-check`.)
 
+**`/tmp/lwp/spectrum`** — the music kshell is playing: a little-endian f64
+(unix seconds, when the bands were taken), then 32 f32 bands, 0…1, lowest
+first. Shaders read them as `u.spectrum[k / 4][k % 4]`; bands older than about
+half a second fade to nothing. `eclipse` draws them as a ring of gold
+filaments round the sun. (`LWP_SPECTRUM="…"` sets them for `shader-check`.)
+
 **`/tmp/lwp/cover`** — `<seq> <level> <matte> <until> <x> <y>`: raise the
 wallpaper over the windows of the display whose frame starts at `x y` (AppKit
 points) to window level `level`, until unix time `until` at the latest, with a

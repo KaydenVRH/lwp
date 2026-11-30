@@ -57,6 +57,10 @@ struct Uniforms {
     float  pullShow;
     float  pullPad;
     float2 pullSize;
+    float2 spectrumPad;
+    // the music kshell is playing, 32 bands 0…1 lowest first (all 0 when
+    // nothing is): spectrum[k / 4][k % 4]
+    float4 spectrum[8];
 };
 
 struct VOut {
@@ -86,12 +90,15 @@ struct Uniforms {
     pull_show: f32,
     pull_pad: f32,
     pull_size: [f32; 2],
+    spectrum_pad: [f32; 2],
+    spectrum: [f32; 32],
 }
 
 impl Uniforms {
     fn new(resolution: [f32; 2], time: f32, frame: f32, mouse: [f32; 2]) -> Uniforms {
         Uniforms { resolution, time, frame, mouse, pull_cell: [0.0; 2], pull_layer: -1.0,
-                   pull_hide: 0.0, pull_show: 0.0, pull_pad: 0.0, pull_size: [0.0; 2] }
+                   pull_hide: 0.0, pull_show: 0.0, pull_pad: 0.0, pull_size: [0.0; 2],
+                   spectrum_pad: [0.0; 2], spectrum: [0.0; 32] }
     }
 }
 
@@ -104,6 +111,37 @@ pub const CLOCK_FILE: &str = "/tmp/lwp/clock";
 /// in the shader's own time. The size is for a summoning; `x y` is the origin
 /// (AppKit points) of the one display it's for — without it, every display.
 pub const PULL_FILE: &str = "/tmp/lwp/pull";
+
+/// Where kshell leaves the music it is playing: a little-endian f64 (unix
+/// seconds, when the bands were taken), then 32 f32 bands, 0…1, lowest first.
+pub const SPECTRUM_FILE: &str = "/tmp/lwp/spectrum";
+
+/// The bands as they should be drawn now: as read, fading to nothing once
+/// they are a moment old, so music that stops (or a kshell that dies) leaves
+/// no frozen ring behind.
+fn spectrum_now(bytes: &[u8], now: f64) -> [f32; 32] {
+    let mut out = [0.0f32; 32];
+    if bytes.len() < 8 + 32 * 4 {
+        return out;
+    }
+    let stamp = f64::from_le_bytes(bytes[0..8].try_into().unwrap());
+    let age = now - stamp;
+    let keep = (1.0 - (age - 0.25) / 0.5).clamp(0.0, 1.0) as f32;
+    if keep <= 0.0 {
+        return out;
+    }
+    for (k, band) in out.iter_mut().enumerate() {
+        let at = 8 + k * 4;
+        let v = f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        *band = if v.is_finite() { v.clamp(0.0, 1.0) * keep } else { 0.0 };
+    }
+    out
+}
+
+fn read_spectrum() -> [f32; 32] {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+    std::fs::read(SPECTRUM_FILE).map(|b| spectrum_now(&b, now)).unwrap_or([0.0; 32])
+}
 
 /// The pull request, re-read whenever its file changes.
 struct Pull {
@@ -1798,6 +1836,33 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
             col += gold * exp(-length(dd) * 6.0) * flash * 0.3;
         }
     }
+    // ---- the music: a ring of bars round the sun, rising with whatever
+    // kshell is playing — bass at the top, the treble round both sides to the
+    // bottom — gold, white-hot at the tips, with a soft bloom
+    {
+        float a = atan2(sp.y, sp.x);
+        float s = fract((a - 1.5707963) / 6.2831853);
+        float seg = floor(s * 64.0);
+        int k = int(seg < 32.0 ? seg : 63.0 - seg);
+        float v = u.spectrum[k / 4][k % 4];
+        if (v > 0.003 && ds > R * 1.3 && ds < R * 4.2) {
+            float r0 = R * 1.45;
+            float len = R * (0.06 + 1.7 * v);
+            // the bar's own angle, and how far across it this point is
+            float centre = (seg + 0.5) / 64.0 * 6.2831853 + 1.5707963;
+            float across = abs(sin(a - centre)) * ds;
+            float hw = 3.14159265 / 64.0 * r0 * 0.32;
+            float along = ds - r0;
+            float body = smoothstep(px * 1.2, -px * 1.2, across - hw)
+                       * smoothstep(-px * 1.5, px * 1.5, along) * smoothstep(px * 1.5, -px * 1.5, along - len);
+            float tip = exp(-abs(along - len) * 160.0) * step(across, hw * 1.3);
+            float3 tint = mix(gold, white, smoothstep(0.4, 1.0, along / max(len, 1e-3)) * v);
+            col += tint * body * (0.12 + 0.4 * v) * smoothstep(0.0, 0.35, along / max(len, 1e-3) + 0.1);
+            col += white * tip * v * 1.1;
+            col += gold * exp(-max(across - hw, 0.0) * 90.0) * step(0.0, along) * step(along, len) * v * 0.1;
+        }
+    }
+
     // lens-flare ghosts, strung from the sun through the middle of the screen
     for (int g = 0; g < 5; g++) {
         float fg = float(g);
@@ -3380,6 +3445,12 @@ pub fn check_with_pixels(
             uniforms.pull_show = v[4];
             uniforms.pull_size = [v[5], v[6]];
         }
+        // LWP_SPECTRUM="<32 bands>" renders the frame with that music playing
+        if let Ok(spec) = std::env::var("LWP_SPECTRUM") {
+            for (k, v) in spec.split_whitespace().filter_map(|w| w.parse::<f32>().ok()).take(32).enumerate() {
+                uniforms.spectrum[k] = v.clamp(0.0, 1.0);
+            }
+        }
         let cb = encode_frame(&gpu, &texture, &uniforms)?;
         cb.commit();
         cb.waitUntilCompleted();
@@ -3640,6 +3711,7 @@ fn spawn_renderer(gpu: Arc<Gpu>, layer: LayerRef, size: [f64; 2], map: PointerMa
                 uniforms.pull_hide = hide;
                 uniforms.pull_show = show;
                 uniforms.pull_size = [w, h];
+                uniforms.spectrum = read_spectrum();
                 match encode_frame(&gpu, &texture, &uniforms) {
                     Ok(cb) => {
                         let _: () = msg_send![&*cb, presentDrawable: &*drawable];
@@ -3791,6 +3863,16 @@ pub fn write_bmp(path: &std::path::Path, pixels: &[u8], width: u32, height: u32)
 #[cfg(test)]
 mod cover_tests {
     use super::*;
+
+    #[test]
+    fn spectrum_fades_once_it_is_old() {
+        let mut bytes = 100.0f64.to_le_bytes().to_vec();
+        for k in 0..32 { bytes.extend_from_slice(&(k as f32 / 31.0).to_le_bytes()); }
+        assert_eq!(spectrum_now(&bytes, 100.1)[31], 1.0);
+        assert!(spectrum_now(&bytes, 100.5)[31] < 1.0);
+        assert_eq!(spectrum_now(&bytes, 101.0)[31], 0.0);
+        assert_eq!(spectrum_now(&bytes[..20], 100.0), [0.0; 32]);
+    }
 
     #[test]
     fn pull_requests_with_and_without_a_size_and_a_display() {
