@@ -122,7 +122,11 @@ means it takes cover requests.
 
 **`/tmp/lwp/pull`** — `<layer> <cell x> <cell y> <hide at> <show at>`, in shader
 time: hide one of the `eclipse` sky's slates for a while. kshell flies a copy of
-the slate forward and turns it into a menu. (`LWP_PULL="…"` does the same for
+the slate forward and turns it into a menu. Two more numbers, `<w> <h>`, give a
+size, and two more after those, `<x> <y>`, the origin of the one display it's
+for. `arcane` reads layer 9 as a summoning: a menu centred at the cell, `w h`
+its half-size (both in the shader's centred space, the height spanning -1…1),
+opened at `hide at` and closed at `show at`. (`LWP_PULL="…"` does the same for
 `shader-check`.)
 
 **`/tmp/lwp/cover`** — `<seq> <level> <matte> <until> <x> <y>`: raise the
