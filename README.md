@@ -1,5 +1,7 @@
 # lwp — live wallpapers for macOS
 
+![The eclipse shader: slates of glass in the sky, washed gold as a ring of sunlight rolls out](docs/media/eclipse.gif)
+
 Plays a looping video, or draws a Metal shader, as the desktop on every
 display. No app and no Dock icon: one borderless window per display at desktop
 level, on every Space, behind your windows.
@@ -53,6 +55,8 @@ picture is computed. By default it renders 30 times a second at one pixel per
 point; `LWP_SHADER_FPS` and `LWP_SHADER_SCALE=2` (full Retina) change that.
 `lwp shader-check --builtin <name> --size 1470x956 --bench 120` reports what a
 frame costs.
+
+![All the built-in shaders](docs/media/shaders.jpg)
 
 | Built-in | |
 |---|---|
