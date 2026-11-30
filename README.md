@@ -1,86 +1,83 @@
 # lwp — live wallpapers for macOS
 
-Plays a looping video, or draws a Metal fragment shader, as the desktop background
-on every screen. No app, no dock icon: a borderless window at desktop level, one per
-display, joining all spaces.
+Plays a looping video, or draws a Metal shader, as the desktop on every
+display. No app and no Dock icon: one borderless window per display at desktop
+level, on every Space, behind your windows.
 
 ```sh
-lwp set ~/Documents/livewalls/blackhole.mp4   # video
-lwp set-builtin stark                          # shader
+lwp set-builtin eclipse              # a shader sky
+lwp set ~/Movies/loop.mp4            # a video
 lwp status
 lwp stop
-lwp autostart-on                               # replay the last one at login
+lwp autostart-on                     # bring the last one back at login
 ```
 
-## Video wallpapers
+lwp is the wallpaper half of [kshell](https://github.com/KaydenVRH/kshell): each
+of kshell's ten themes has a shader here, and the two cooperate on things
+neither could do alone. It works just as well on its own.
 
-`lwp set <file>` loops any video AVFoundation can decode, using two `AVQueuePlayer`
-items so the loop has no seam. Hardware decode, ~3% CPU.
+## Install
 
-## Shader wallpapers
+```sh
+brew install kaydenvrh/tap/lwp
+```
 
-`lwp set-builtin <name>` or `lwp set-shader <file.metal>` replaces the player with a
-`CAMetalLayer` and renders a fragment shader 30 times a second, at one pixel per
-point (`LWP_SHADER_FPS` and `LWP_SHADER_SCALE` change that). Nothing is stored:
-the picture is computed. `lwp shader-check --builtin <name> --size 1470x956
---bench 120` reports how much GPU time a frame costs.
+macOS 11 or later, Apple silicon or Intel. From source: `cargo build --release`.
 
-Built-ins: `plasma`, `aurora`, `rings`, `stark` (a workshop hologram: a light-grid
-floor, a gyroscope of rings around a hex core, data panels and signal tears),
-`arcane` (an astrolabe sigil: rune rings turning against each other round a
-heptagram, tumbling gyroscope hoops with moons riding them, a heart that sends
-pulses through the rings, ley lines carrying comets in from the sky), `neon` (a synthwave city: striped sun, skyline, grid floor,
-VHS tracking), `eclipse-classic` (totality: a black moon in a blazing, turning corona
-throwing shafts of light across the sky and now and then a billowing coronal
-mass ejection, a diamond ring with lens streak and flare ghosts, shadow bands
-rippling through the sunset round the horizon, a constellation, planets
-trailing light on their orbits, shooting stars), `eclipse`, also called `solar-slate` (the Eclipse theme's panels as a sky: tablets of slate glass at three
-depths above the curve of a dark planet, tilted, casting shadows away from a
-low crescent sun, bitten by crescents and edged in moonlight warming to gold;
-behind the glass, faint panel contents — lists with toggles, calendars with
-today ringed, players with an eclipse for cover art; every 10 s Baily's beads
-and the diamond ring flash at the crescent's tips and a ring of sunlight rolls
-out, washing each slate gold; corona streamers, flare ghosts, falling stars), `abyss` (the deep sea: light shafts swaying
-down, caustics on the floor, glowing jellyfish drifting up, plankton and bubbles),
-`forge` (a river of lava crusting into plates that split along white-hot seams,
-a volcano on the skyline whose caldera erupts every 14 s, a red-lit plume and
-smoke, embers lifting and ash falling, heat shimmer; the pointer is a blast of
-heat on the crust), `frost` (the polar night: aurora curtains folding green
-and pink over two ranges of sharp icy peaks, a frozen lake holding their light,
-crazed with cracks and glinting, snow at three depths, frost feathered into
-the corners that the pointer warms away), `phosphor` (the whole desktop as a
-green-screen tube: bulging scanlined glass, a vector landscape with a grid
-floor and a turning wireframe planet, a radar sweep lighting blips, an
-oscilloscope's Lissajous knot, a hex dump streaming up in a 3×5 font; the
-pointer is a light pen), `sakura` (a night garden: a great moon over misty
-hills, a cherry tree heavy with blossom lit on its moonward side, a pond with
-the moon in broken ripples and paper lanterns drifting with their reflections,
-petals tumbling on a breeze that gusts every 20 s and swirl off the pointer,
-fireflies), `tempest` (a thunderstorm at sea: rolling cloud lit from inside,
-a forking bolt every 6.5 s drawn toward the pointer with a two- and
-three-pulse flash, a heaving sea catching it, a lighthouse sweeping its beam
-through slanting rain).
+## Commands
 
-The pointer arrives in `u.mouse` in pixels from the bottom left; divide by
-`u.resolution` for a 0…1 position.
+| | |
+|---|---|
+| `lwp set <video>` | Loop a video (anything AVFoundation plays: mp4, mov, m4v). |
+| `lwp set-builtin <name>` | Run one of the built-in shaders. |
+| `lwp set-shader <file.metal>` | Run your own shader. It's compiled *before* the current wallpaper stops, so a broken one can't leave you with a black desktop. |
+| `lwp shaders` | List the built-ins. |
+| `lwp stop` | Stop the wallpaper; the macOS one shows again. |
+| `lwp status` | What's running. |
+| `lwp autostart-on` / `autostart-off` / `autostart-status` | Replay the last wallpaper at login (a launch agent). |
+| `lwp interactive` | A small terminal menu for all of the above. |
+| `lwp shader-check …` | Render a shader offscreen to check it — see below. |
 
-A running shader wallpaper publishes its clock in `/tmp/lwp/clock` as
-`<unix seconds at time zero> <name> <pid>` (one clock for every display), so
-another program can work out what is on screen at any moment. It also watches
-`/tmp/lwp/pull` — `<layer> <cell x> <cell y> <hide at> <show at>`, in the
-shader's time — and hands it to the shader as `u.pullLayer`, `u.pullCell`,
-`u.pullHide` and `u.pullShow`; the `eclipse` shader fades that slate out of the
-sky between the two times. kshell uses this to pull a slate forward into a
-menu. `LWP_PULL="…"` does the same for `shader-check`.
+`--hide-icons` on `set` and `set-builtin` hides the desktop icons while the
+wallpaper runs.
 
-A shader file only has to define the fragment stage — lwp supplies the vertex
-shader, the `VOut` struct and the uniforms:
+## Videos
+
+A video loops with no seam (two `AVQueuePlayer` items), decoded in hardware —
+about 3% CPU.
+
+## Shaders
+
+A shader wallpaper is drawn by the GPU every frame — nothing is stored, the
+picture is computed. By default it renders 30 times a second at one pixel per
+point; `LWP_SHADER_FPS` and `LWP_SHADER_SCALE=2` (full Retina) change that.
+`lwp shader-check --builtin <name> --size 1470x956 --bench 120` reports what a
+frame costs.
+
+| Built-in | |
+|---|---|
+| `stark` | A workshop hologram: a light-grid floor, a gyroscope of rings round a hex core, data panels and signal tears. |
+| `arcane` | An astrolabe sigil: rune rings turning against each other round a heptagram, gyroscope hoops with moons riding them, a heart pulsing through the rings, ley lines carrying comets in. |
+| `neon` | A synthwave city: a striped sun behind a skyline, a rolling grid floor, VHS tracking. |
+| `eclipse` (also `solar-slate`) | Slates of glass hung in a sky over a dark planet round a crescent sun, washed gold as rings of sunlight roll out every ten seconds; Baily's beads, the diamond ring, corona streamers, falling stars. |
+| `eclipse-classic` | Totality: a black moon in a blazing turning corona, coronal mass ejections, the diamond ring, shadow bands round the horizon, planets trailing light. |
+| `abyss` | The deep sea: light shafts swaying down, caustics on the floor, glowing jellyfish drifting up, plankton and bubbles. |
+| `forge` | A river of lava crusting into plates that split along white-hot seams, a volcano erupting every 14 s, embers and ash. The pointer is a blast of heat on the crust. |
+| `frost` | Aurora curtains over icy peaks, a frozen lake holding their light, snow at three depths, frost in the corners that the pointer warms away. |
+| `phosphor` | The desktop as a green-screen tube: a vector landscape, a turning wireframe planet, a radar sweep, an oscilloscope, a hex dump. The pointer is a light pen. |
+| `sakura` | A night garden: a great moon over misty hills, a cherry tree in blossom, a pond with drifting lanterns, petals on a breeze that swirl off the pointer, fireflies. |
+| `tempest` | A thunderstorm at sea: forking bolts drawn toward the pointer, a heaving sea catching the flash, a lighthouse sweeping through the rain. |
+| `plasma`, `aurora`, `rings` | Simpler studies. |
+
+### Writing one
+
+A shader only defines the fragment stage; lwp supplies the vertex stage, `VOut`
+and the uniforms.
 
 ```metal
 fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]]) {
     float2 p = (in.uv - 0.5) * float2(u.resolution.x / max(u.resolution.y, 1.0), 1.0);
-    float r = length(p);
-    return float4(float3(0.1, 0.6, 0.9) * exp(-r * 3.0), 1.0);
+    return float4(float3(0.1, 0.6, 0.9) * exp(-length(p) * 3.0), 1.0);
 }
 ```
 
@@ -93,47 +90,67 @@ struct Uniforms {
 };
 ```
 
-`set-shader` compiles the shader *before* it stops whatever is playing, so a broken
-file cannot leave you with a black desktop.
+Divide `u.mouse` by `u.resolution` for a 0–1 position. A display the pointer
+isn't on gets a position off its frame.
+
+### Checking one from a terminal
+
+```sh
+lwp shader-check --builtin stark                                  # compiles, and draws something?
+lwp shader-check ~/wall.metal --size 240x240 --ascii              # a rough picture in text
+lwp shader-check --builtin stark --size 2940x1912 --time 22 --out still.bmp   # save a frame
+lwp shader-check ~/wall.metal --mouse 0.1,0.9 --out still.bmp     # pointer near the top left
+```
+
+`shader-check` renders one frame offscreen and reports its mean, min and max
+colour — enough to tell "compiles and makes light" from "compiles and makes
+black". `--out` saves the frame (`sips -s format png still.bmp --out still.png`
+converts it); kshell's theme wallpapers are frames saved this way.
 
 ## Talking to other programs
 
 A running shader wallpaper publishes its clock and takes two requests, each a
-one-line file it re-reads when it changes:
+one-line file it re-reads when it changes. kshell uses all three.
 
-- `/tmp/lwp/clock` — `<unix seconds at time zero> <name> <pid> cover`, so a
-  program can work out what is on screen at any moment. `cover` says the
-  wallpaper answers cover requests.
-- `/tmp/lwp/pull` — `<layer> <cell x> <cell y> <hide at> <show at>`: lift one of
-  the Eclipse sky's slates out of the picture for a while (kshell flies a copy
-  of it forward as a menu).
-- `/tmp/lwp/cover` — `<seq> <level> <matte> <until> <x> <y>`: raise the
-  wallpaper over the windows of the display whose frame starts at `x y` (AppKit
-  points) to window level `level`, until unix time `until` at the latest, with
-  a flat backdrop where it was (`matte` 0 none, 1 black, 2 white). `level 0`
-  puts it back. lwp writes `<seq>` to `/tmp/lwp/cover-ack` once it has. kshell
-  uses this to slide windows over a wallpaper that keeps moving while it
-  switches workspaces underneath, and the black and white backdrops to separate
-  translucent windows from what is behind them.
+**`/tmp/lwp/clock`** — `<unix time at the shader's time zero> <name> <pid> cover`.
+Another program can work out exactly what is on screen at any moment; `cover`
+means it takes cover requests.
 
-## Checking a shader from a terminal
+**`/tmp/lwp/pull`** — `<layer> <cell x> <cell y> <hide at> <show at>`, in shader
+time: hide one of the `eclipse` sky's slates for a while. kshell flies a copy of
+the slate forward and turns it into a menu. (`LWP_PULL="…"` does the same for
+`shader-check`.)
 
-```sh
-lwp shader-check --builtin stark
-lwp shader-check ~/wall.metal --size 240x240 --ascii
-lwp shader-check --builtin stark --size 2940x1912 --time 22 --out still.bmp  # save a frame
-lwp shader-check ~/wall.metal --mouse 0.1,0.9 --out still.bmp   # pointer top left
-```
-
-`shader-check` renders one frame offscreen, reads the pixels back and reports
-mean/min/max RGB — enough to tell "it compiles and produces light" from "it
-compiled and produced black". `--ascii` prints a coarse luminance map so the
-composition can be judged without a screenshot.
+**`/tmp/lwp/cover`** — `<seq> <level> <matte> <until> <x> <y>`: raise the
+wallpaper over the windows of the display whose frame starts at `x y` (AppKit
+points) to window level `level`, until unix time `until` at the latest, with a
+flat backdrop where it was: `matte` 0 none, 1 black, 2 white. `level 0` puts it
+back. lwp writes `<seq>` to `/tmp/lwp/cover-ack` once it's done. kshell lifts
+the wallpaper over the real windows while it slides pictures of them between
+workspaces, and uses the black and white backdrops to separate translucent
+windows from what's behind them. The deadline means a program that dies
+mid-request can't leave the desktop covered.
 
 ## State
 
-    /tmp/lwp/pid              worker pid
-    /tmp/lwp/clock, pull, cover, cover-ack   see "Talking to other programs"
-    /tmp/lwp/current_video.txt   what is playing
-    /tmp/lwp/lwp.log          worker stderr
-    ~/.lwp/config.json        last wallpaper + kind, replayed by autostart
+| | |
+|---|---|
+| `~/.lwp/config.json` | The last wallpaper, replayed by autostart |
+| `/tmp/lwp/pid` | The running wallpaper's process |
+| `/tmp/lwp/current_video.txt` | What it's playing |
+| `/tmp/lwp/exits.log` | Each time a wallpaper was stopped, and by what process |
+| `/tmp/lwp/lwp.log` | The wallpaper process's output |
+| `/tmp/lwp/clock`, `pull`, `cover`, `cover-ack` | See above |
+
+## How it works
+
+`lwp set…` starts a background process (`lwp run …`) and returns. That process
+opens a borderless window per display just above the desktop picture, joining every Space, and puts a video layer or a `CAMetalLayer` in it.
+For shaders, a thread per display renders on the display's clock; one shader
+clock is shared by every display so they stay in step, and published so other
+programs can follow it. The main thread only polls the request files and moves
+windows when asked. `lwp stop` sends it `SIGTERM`.
+
+## License
+
+Unlicense — public domain.
