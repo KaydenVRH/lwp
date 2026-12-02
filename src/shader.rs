@@ -3298,7 +3298,7 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
 /// Arcane's colour variants: the same astrolabe, recoloured. Each swaps the
 /// shader's palette lines (its glow, its highlight, its sparks, its white and
 /// its night) for its own.
-const ARCANE_PALETTE: [&str; 5] = [
+const ARCANE_PALETTE: &[&str] = &[
     "float3 violet = float3(0.71, 0.42, 1.00);",
     "float3 rose   = float3(1.00, 0.48, 0.85);",
     "float3 spark  = float3(0.55, 0.95, 1.00);",
@@ -3306,12 +3306,12 @@ const ARCANE_PALETTE: [&str; 5] = [
     "mix(float3(0.016, 0.006, 0.034), float3(0.040, 0.016, 0.075),",
 ];
 
-const ARCANE_VARIANTS: [(&str, [&str; 5]); 3] = [
+const ARCANE_VARIANTS: &[(&str, &[&str])] = &[
     // Bloodmoon: crimson spellfire on a wine-dark night, amber highlights,
     // lilac sparks.
     (
         "arcane-bloodmoon",
-        [
+        &[
             "float3 violet = float3(1.00, 0.31, 0.43);",
             "float3 rose   = float3(1.00, 0.72, 0.42);",
             "float3 spark  = float3(0.73, 0.55, 1.00);",
@@ -3322,7 +3322,7 @@ const ARCANE_VARIANTS: [(&str, [&str; 5]); 3] = [
     // Verdant: fey jade on a forest night, gold highlights, rose sparks.
     (
         "arcane-verdant",
-        [
+        &[
             "float3 violet = float3(0.25, 0.88, 0.63);",
             "float3 rose   = float3(0.96, 0.78, 0.42);",
             "float3 spark  = float3(1.00, 0.62, 0.81);",
@@ -3334,7 +3334,7 @@ const ARCANE_VARIANTS: [(&str, [&str; 5]); 3] = [
     // sage sparks. The quiet one: nothing pink or purple in it.
     (
         "arcane-moonsteel",
-        [
+        &[
             "float3 violet = float3(0.44, 0.62, 0.85);",
             "float3 rose   = float3(0.85, 0.73, 0.55);",
             "float3 spark  = float3(0.61, 0.81, 0.62);",
@@ -3344,20 +3344,53 @@ const ARCANE_VARIANTS: [(&str, [&str; 5]); 3] = [
     ),
 ];
 
-/// The variants' sources, built from Arcane's once and kept for the life of
-/// the process.
-fn arcane_variant(name: &str) -> Option<&'static str> {
+/// Phosphor's colour variants: the same machine room on a differently
+/// coloured tube. Each swaps its phosphor, the afterglow, the warning lamp and
+/// the dark glass.
+const PHOSPHOR_PALETTE: &[&str] = &[
+    "float3 green = float3(0.22, 1.0, 0.48);",
+    "float3 pale  = float3(0.78, 1.0, 0.85);",
+    "float3 amber = float3(1.0, 0.69, 0.0);",
+    "float3 col = float3(0.004, 0.025, 0.01);",
+];
+
+const PHOSPHOR_VARIANTS: &[(&str, &[&str])] = &[
+    // Ultraviolet: a hot-pink phosphor and its blush of afterglow on a
+    // violet-black tube, an ultraviolet lamp.
+    (
+        "phosphor-ultraviolet",
+        &[
+            "float3 green = float3(1.0, 0.31, 0.85);",
+            "float3 pale  = float3(1.0, 0.82, 0.96);",
+            "float3 amber = float3(0.63, 0.44, 1.0);",
+            "float3 col = float3(0.022, 0.004, 0.02);",
+        ],
+    ),
+];
+
+/// Each family of variants: the shader they're built from, the lines they
+/// swap, and the variants.
+const VARIANT_FAMILIES: [(&str, &[&str], &[(&str, &[&str])]); 2] = [
+    ("arcane", ARCANE_PALETTE, ARCANE_VARIANTS),
+    ("phosphor", PHOSPHOR_PALETTE, PHOSPHOR_VARIANTS),
+];
+
+/// The variants' sources, built from their family's once and kept for the
+/// life of the process.
+fn variant_source(name: &str) -> Option<&'static str> {
     static BUILT: std::sync::OnceLock<Vec<(&'static str, &'static str)>> = std::sync::OnceLock::new();
     let built = BUILT.get_or_init(|| {
-        let base = BUILTINS.iter().find(|(n, _)| *n == "arcane").map(|(_, s)| *s).unwrap_or("");
-        ARCANE_VARIANTS
+        VARIANT_FAMILIES
             .iter()
-            .map(|(n, lines)| {
-                let mut src = base.to_string();
-                for (from, to) in ARCANE_PALETTE.iter().zip(lines.iter()) {
-                    src = src.replace(from, to);
-                }
-                (*n, &*Box::leak(src.into_boxed_str()))
+            .flat_map(|(family, palette, variants)| {
+                let base = BUILTINS.iter().find(|(n, _)| n == family).map(|(_, s)| *s).unwrap_or("");
+                variants.iter().map(move |(n, lines)| {
+                    let mut src = base.to_string();
+                    for (from, to) in palette.iter().zip(lines.iter()) {
+                        src = src.replace(from, to);
+                    }
+                    (*n, &*Box::leak(src.into_boxed_str()))
+                })
             })
             .collect()
     });
@@ -3367,11 +3400,15 @@ fn arcane_variant(name: &str) -> Option<&'static str> {
 pub fn builtin_source(name: &str) -> Option<&'static str> {
     // Solar Slate became Eclipse's wallpaper, and kept its own name too.
     let name = if name == "solar-slate" { "eclipse" } else { name };
-    BUILTINS.iter().find(|(n, _)| *n == name).map(|(_, s)| *s).or_else(|| arcane_variant(name))
+    BUILTINS.iter().find(|(n, _)| *n == name).map(|(_, s)| *s).or_else(|| variant_source(name))
 }
 
 pub fn builtin_names() -> Vec<&'static str> {
-    BUILTINS.iter().map(|(n, _)| *n).chain(ARCANE_VARIANTS.iter().map(|(n, _)| *n)).collect()
+    BUILTINS
+        .iter()
+        .map(|(n, _)| *n)
+        .chain(VARIANT_FAMILIES.iter().flat_map(|(_, _, variants)| variants.iter().map(|(n, _)| *n)))
+        .collect()
 }
 
 // ---- pipeline -------------------------------------------------------------
@@ -3993,16 +4030,19 @@ mod cover_tests {
     }
 
     #[test]
-    fn arcane_variants_recolour_every_palette_line() {
-        let base = builtin_source("arcane").unwrap();
-        for line in ARCANE_PALETTE {
-            assert_eq!(base.matches(line).count(), 1, "arcane no longer has `{line}`");
-        }
-        for (name, lines) in ARCANE_VARIANTS {
-            let src = builtin_source(name).unwrap();
-            assert!(builtin_names().contains(&name));
-            for line in ARCANE_PALETTE { assert!(!src.contains(line), "{name} kept `{line}`"); }
-            for line in lines { assert!(src.contains(line)); }
+    fn variants_recolour_every_palette_line() {
+        for (family, palette, variants) in VARIANT_FAMILIES {
+            let base = builtin_source(family).unwrap();
+            for line in palette {
+                assert_eq!(base.matches(line).count(), 1, "{family} no longer has `{line}`");
+            }
+            for (name, lines) in variants {
+                assert_eq!(lines.len(), palette.len(), "{name}");
+                let src = builtin_source(name).unwrap();
+                assert!(builtin_names().contains(name));
+                for line in palette { assert!(!src.contains(line), "{name} kept `{line}`"); }
+                for line in lines.iter() { assert!(src.contains(line)); }
+            }
         }
     }
 }
