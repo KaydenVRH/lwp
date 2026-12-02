@@ -3306,7 +3306,7 @@ const ARCANE_PALETTE: [&str; 5] = [
     "mix(float3(0.016, 0.006, 0.034), float3(0.040, 0.016, 0.075),",
 ];
 
-const ARCANE_VARIANTS: [(&str, [&str; 5]); 2] = [
+const ARCANE_VARIANTS: [(&str, [&str; 5]); 3] = [
     // Bloodmoon: crimson spellfire on a wine-dark night, amber highlights,
     // lilac sparks.
     (
@@ -3328,6 +3328,18 @@ const ARCANE_VARIANTS: [(&str, [&str; 5]); 2] = [
             "float3 spark  = float3(1.00, 0.62, 0.81);",
             "float3 white  = float3(0.95, 1.00, 0.96);",
             "mix(float3(0.005, 0.026, 0.018), float3(0.014, 0.062, 0.044),",
+        ],
+    ),
+    // Moonsteel: steel-blue spellglow on a graphite night, sand highlights,
+    // sage sparks. The quiet one: nothing pink or purple in it.
+    (
+        "arcane-moonsteel",
+        [
+            "float3 violet = float3(0.44, 0.62, 0.85);",
+            "float3 rose   = float3(0.85, 0.73, 0.55);",
+            "float3 spark  = float3(0.61, 0.81, 0.62);",
+            "float3 white  = float3(0.94, 0.96, 1.00);",
+            "mix(float3(0.010, 0.013, 0.020), float3(0.030, 0.040, 0.058),",
         ],
     ),
 ];
