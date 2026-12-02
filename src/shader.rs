@@ -3102,12 +3102,13 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
     (
         "tempest",
         r#"
-// Tempest — a thunderstorm over a black sea. Cloud rolls low and heavy,
-// lit from inside whenever the lightning goes; every few seconds a bolt
-// forks down to the water — drawn toward the pointer — and the whole sky
-// flashes with it, twice, three times. The sea heaves below, its crests
-// catching the light; on a rock to the right a lighthouse turns, its beam
-// sweeping out through rain that slants down in sheets.
+// Tempest — an electric storm at twilight over the sea. A great bank of
+// cloud glows from within, cell after cell lit by heat lightning in the
+// storm's blue and plasma violet; a rose afterglow still burns along the
+// horizon under it. Bolts fork down to the water on two clocks of their
+// own — drawn toward the pointer — and current crawls along the cloud base
+// between them. The sea catches all of it; on a rock to the right a
+// lighthouse turns its beam through the rain. The pointer carries a charge.
 static float hash21(float2 p) {
     p = fract(p * float2(234.34, 435.345));
     p += dot(p, p + 34.23);
@@ -3130,6 +3131,40 @@ static float segment(float2 p, float2 a, float2 b) {
     float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
     return length(pa - ba * h);
 }
+// A strike's light: a hard flash, a dip, a second and third pulse, flicker.
+static float strikeLight(float since) {
+    if (since < 0.0) return 0.0;
+    float env = exp(-since * 9.0) + 0.75 * exp(-max(since - 0.16, 0.0) * 12.0) * step(0.16, since)
+              + 0.5 * exp(-max(since - 0.34, 0.0) * 14.0) * step(0.34, since);
+    return env * (0.75 + 0.25 * step(0.5, fract(since * 37.0)));
+}
+// The distance to bolt `n` on channel `k`: a jagged walk from the cloud base
+// at `x` down to `bottom`, with a fork.
+static float boltDistance(float2 p, float n, float k, float x, float top, float bottom) {
+    float d = 9.0;
+    float2 prev = float2(x, top);
+    float2 forkFrom = prev;
+    float drift = 0.0;
+    for (int i = 1; i <= 20; i++) {
+        float fi = float(i);
+        float y = mix(top, bottom, fi / 20.0) + (hash21(float2(n, fi + 70.0 + k)) - 0.5) * 0.02;
+        drift += (hash21(float2(n, fi + 90.0 + k)) - 0.5) * 0.03;
+        float2 next = float2(prev.x + drift * 0.5 + (hash21(float2(n, fi + 10.0 + k)) - 0.5) * 0.07, y);
+        d = min(d, segment(p, prev, next));
+        if (i == 6) forkFrom = next;
+        prev = next;
+    }
+    float2 fp = forkFrom;
+    float side = hash21(float2(n, 30.0 + k)) > 0.5 ? 1.0 : -1.0;
+    for (int j = 1; j <= 9; j++) {
+        float fj = float(j);
+        float2 next = fp + float2(side * (0.01 + 0.05 * hash21(float2(n, fj + 40.0 + k))),
+                                  -0.03 - 0.03 * hash21(float2(n, fj + 50.0 + k)));
+        d = min(d, segment(p, fp, next) + fj * 0.0012);
+        fp = next;
+    }
+    return d;
+}
 
 fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]]) {
     float2 res = u.resolution;
@@ -3141,76 +3176,126 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
     // the pointer arrives in pixels from the bottom left
     float2 mouse = (u.mouse / max(res, float2(1.0)) - 0.5) * float2(aspect, 1.0) * 2.0;
 
-    float3 volt  = float3(0.56, 0.64, 1.0);
-    float3 flash = float3(0.9, 0.92, 1.0);
-    float3 bolt  = float3(1.0, 0.89, 0.36);
+    float3 volt   = float3(0.36, 0.66, 1.00);
+    float3 flash  = float3(0.93, 0.95, 1.00);
+    float3 bolt   = float3(1.00, 0.89, 0.36);
+    float3 plasma = float3(0.66, 0.45, 1.00);
+    float3 dusk   = float3(1.00, 0.45, 0.62);
+    float3 night  = float3(0.014, 0.026, 0.090);
+    float3 deep   = float3(0.055, 0.095, 0.300);
 
-    float horizon = -0.3;
-    float cloudBase = 0.42;
+    float horizon = -0.38;
+    float cloudBase = 0.16;
 
-    // ---- the strike: one every 6.5 s, at an uneven moment in its window
-    float period = 6.5;
-    float n = floor(t / period);
-    float at = 0.5 + 3.5 * hash21(float2(n, 1.0));
-    float since = t - n * period - at;
-    // the flash: a hard strike, a dip, a second and third pulse, then dark
-    float env = 0.0;
-    if (since > 0.0) {
-        env = exp(-since * 9.0) + 0.75 * exp(-max(since - 0.16, 0.0) * 12.0) * step(0.16, since)
-            + 0.5 * exp(-max(since - 0.34, 0.0) * 14.0) * step(0.34, since);
-        env *= 0.75 + 0.25 * step(0.5, fract(since * 37.0));
+    // ---- the strikes: two channels, each on its own clock, at an uneven
+    // moment in its window, coming down somewhere pulled toward the pointer
+    float env[2];
+    float strikeX[2];
+    float strikeN[2];
+    float sky = 0.0;
+    for (int k = 0; k < 2; k++) {
+        float fk = float(k);
+        float period = k == 0 ? 5.3 : 7.9;
+        float n = floor((t + fk * 2.7) / period);
+        float at = 0.4 + (period - 1.6) * hash21(float2(n, 1.0 + fk * 9.0));
+        env[k] = strikeLight(t + fk * 2.7 - n * period - at);
+        strikeX[k] = mix((hash21(float2(n, 2.0 + fk * 9.0)) - 0.5) * aspect * 1.7, mouse.x, 0.4);
+        strikeN[k] = n + fk * 101.0;
+        sky = max(sky, env[k]);
     }
-    // where it comes down: somewhere random, pulled toward the pointer
-    float strikeX = mix((hash21(float2(n, 2.0)) - 0.5) * aspect * 1.6, mouse.x, 0.45);
 
-    // ---- the sky: rolling cloud, lit from inside by the flash
-    float3 col = mix(float3(0.035, 0.045, 0.07), float3(0.008, 0.01, 0.02), smoothstep(horizon, 1.0, p.y));
+    // ---- the sky: deep blue overhead, a rose-violet afterglow at the horizon
+    float3 col = mix(deep, night, smoothstep(horizon, 1.0, p.y));
+    col += dusk * 0.32 * exp(-max(p.y - horizon, 0.0) * 5.5);
+    col += plasma * 0.10 * exp(-abs(p.y - horizon - 0.25) * 4.0);
+    // stars through the breaks at the top
     {
-        float2 q = float2(p.x * 0.8 + t * 0.04, p.y * 1.6);
+        float2 sp = p * 70.0;
+        float2 id = floor(sp);
+        float h = hash21(id);
+        if (h > 0.985) {
+            float d = length(fract(sp) - 0.5);
+            col += flash * exp(-d * 9.0) * (0.5 + 0.5 * sin(t * (1.0 + h * 3.0) + h * 50.0)) * smoothstep(0.5, 0.95, p.y);
+        }
+    }
+
+    // ---- the storm cloud: a rolling bank, lit cell by cell from within
+    {
+        float2 q = float2(p.x * 0.7 + t * 0.035, p.y * 1.5);
         float c1 = fbm(q + float2(0.0, t * 0.01));
-        float c2 = fbm(q * 2.2 - float2(t * 0.07, 0.0) + c1 * 1.5);
-        float cloud = smoothstep(0.3, 0.8, c1 * 0.6 + c2 * 0.55) * smoothstep(horizon - 0.05, cloudBase - 0.2, p.y);
-        float3 body = mix(float3(0.06, 0.07, 0.1), float3(0.12, 0.13, 0.18), c2);
-        // lit from inside, brightest near where the bolt is
-        float near = exp(-abs(p.x - strikeX) * 1.6) * exp(-abs(p.y - cloudBase) * 1.2);
-        body += flash * env * (0.25 + 0.9 * near) * (0.4 + 0.6 * c2);
+        float c2 = fbm(q * 2.3 - float2(t * 0.06, 0.0) + c1 * 1.6);
+        float density = c1 * 0.6 + c2 * 0.55;
+        float base = cloudBase + (c1 - 0.5) * 0.35;
+        float cloud = smoothstep(0.28, 0.62, density) * smoothstep(base - 0.08, base + 0.18, p.y)
+                    * (1.0 - 0.7 * smoothstep(0.62, 1.05, p.y) * smoothstep(0.55, 0.35, c2));
+        float3 body = mix(night * 1.2, mix(volt, plasma, 0.35) * 0.42, smoothstep(0.25, 0.8, c2));
+        // the afterglow catching the cloud's underside
+        body += dusk * 0.22 * smoothstep(base + 0.35, base, p.y) * (0.5 + c2);
+        // heat lightning: cells flickering inside the cloud, never all dark
+        float heat = 0.0;
+        float3 heatColour = float3(0.0);
+        for (int c = 0; c < 5; c++) {
+            float fc = float(c);
+            float period = 2.1 + fc * 0.7;
+            float n = floor(t / period + fc * 0.37);
+            float since = t - (n - fc * 0.37) * period - period * 0.5 * hash21(float2(n, fc + 200.0));
+            float2 at = float2((hash21(float2(n, fc + 210.0)) - 0.5) * aspect * 1.9,
+                               cloudBase + 0.15 + 0.55 * hash21(float2(n, fc + 220.0)));
+            float pulse = since > 0.0 ? exp(-since * 3.2) * (0.6 + 0.4 * step(0.5, fract(since * 23.0))) : 0.0;
+            float reach = exp(-length((p - at) * float2(0.9, 1.4)) * 2.6);
+            float glow = pulse * reach;
+            heat += glow;
+            heatColour += mix(volt, plasma, hash21(float2(n, fc + 230.0))) * glow;
+        }
+        body += heatColour * (0.8 + 1.4 * c2);
+        // and the strikes, brightest near where they come down
+        for (int k = 0; k < 2; k++) {
+            float near = exp(-abs(p.x - strikeX[k]) * 1.4) * exp(-abs(p.y - cloudBase) * 1.1);
+            body += flash * env[k] * (0.25 + 1.0 * near) * (0.4 + 0.6 * c2);
+        }
         col = mix(col, body, cloud);
-        col += volt * env * 0.08;
+        col += volt * sky * 0.07 + heatColour * 0.06;
     }
 
-    // ---- the bolt: a jagged walk from the cloud base to the sea, with a fork
-    if (env > 0.01) {
-        float d = 9.0;
-        float2 prev = float2(strikeX + 0.1 * (hash21(float2(n, 3.0)) - 0.5), cloudBase);
-        float2 forkFrom = prev;
-        float drift = 0.0;
-        for (int i = 1; i <= 20; i++) {
-            float fi = float(i);
-            float y = mix(cloudBase, horizon - 0.02, fi / 20.0) + (hash21(float2(n, fi + 70.0)) - 0.5) * 0.02;
-            // a wandering lean, and a sharp kink at each step
-            drift += (hash21(float2(n, fi + 90.0)) - 0.5) * 0.03;
-            float x = prev.x + drift * 0.5 + (hash21(float2(n, fi + 10.0)) - 0.5) * 0.07;
-            float2 next = float2(x, y);
-            d = min(d, segment(p, prev, next));
-            if (i == 6) forkFrom = next;
-            prev = next;
+    // ---- current crawling along the cloud base, between the strikes
+    {
+        float period = 3.3;
+        float n = floor(t / period);
+        float since = t - n * period - 1.2 * hash21(float2(n, 300.0));
+        if (since > 0.0 && since < 0.6) {
+            float life = exp(-since * 6.0) * (0.6 + 0.4 * step(0.5, fract(since * 31.0)));
+            float x0 = (hash21(float2(n, 301.0)) - 0.5) * aspect * 1.6;
+            float dir = hash21(float2(n, 302.0)) > 0.5 ? 1.0 : -1.0;
+            float2 prev = float2(x0, cloudBase + 0.05 + 0.15 * hash21(float2(n, 303.0)));
+            float d = 9.0;
+            for (int i = 1; i <= 14; i++) {
+                float fi = float(i);
+                float2 next = prev + float2(dir * (0.04 + 0.05 * hash21(float2(n, fi + 310.0))),
+                                            (hash21(float2(n, fi + 330.0)) - 0.5) * 0.06);
+                d = min(d, segment(p, prev, next));
+                prev = next;
+            }
+            col += flash * smoothstep(px * 1.4, 0.0, d) * life;
+            col += plasma * exp(-d * 40.0) * life * 0.6;
+            col += volt * exp(-d * 7.0) * life * 0.2;
         }
-        float2 fp = forkFrom;
-        float side = hash21(float2(n, 30.0)) > 0.5 ? 1.0 : -1.0;
-        for (int j = 1; j <= 8; j++) {
-            float fj = float(j);
-            float2 next = fp + float2(side * (0.01 + 0.05 * hash21(float2(n, fj + 40.0))),
-                                      -0.03 - 0.03 * hash21(float2(n, fj + 50.0)));
-            d = min(d, segment(p, fp, next) + fj * 0.0012);
-            fp = next;
-        }
-        col += float3(1.0) * smoothstep(px * 1.6, 0.0, d) * env * 1.6;
-        col += mix(volt, flash, 0.5) * exp(-d * 60.0) * env * 0.9;
-        col += volt * exp(-d * 9.0) * env * 0.35;
-        col += volt * exp(-d * 2.0) * env * 0.1;
     }
 
-    // ---- the sea, heaving, its crests catching the light
+    // ---- the bolts, down to the sea
+    for (int k = 0; k < 2; k++) {
+        if (env[k] > 0.01) {
+            float n = strikeN[k];
+            float d = boltDistance(p, n, float(k), strikeX[k] + 0.1 * (hash21(float2(n, 3.0)) - 0.5),
+                                   cloudBase, horizon - 0.02);
+            float e = env[k];
+            col += float3(1.0) * smoothstep(px * 1.8, 0.0, d) * e * 1.8;
+            col += mix(flash, bolt, 0.35) * exp(-d * 70.0) * e * 1.0;
+            col += volt * exp(-d * 12.0) * e * 0.45;
+            col += plasma * exp(-d * 2.5) * e * 0.14;
+        }
+    }
+
+    // ---- the sea, heaving, the afterglow and the flashes on its crests
     if (p.y < horizon) {
         float depth = horizon - p.y;
         float z = 0.3 / max(depth, 0.004);
@@ -3218,15 +3303,17 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
         float swell = sin(w.x * 2.1 + w.y * 1.6 - t * 1.1) * 0.35 + sin(w.x * 4.3 - w.y * 2.9 - t * 1.6) * 0.25
                     + sin(w.x * 7.7 + w.y * 4.1 - t * 2.3) * 0.12
                     + (vnoise(w * float2(4.0, 2.5) + float2(0.0, t * 0.6)) - 0.5) * 0.5;
-        float3 sea = mix(float3(0.02, 0.03, 0.05), float3(0.004, 0.007, 0.012), smoothstep(0.0, 0.5, depth));
-        // crests: thin lines of foam along the tops of the swell
+        float3 sea = mix(deep * 0.7, night * 0.45, smoothstep(0.0, 0.55, depth));
         float crest = smoothstep(0.42, 0.62, swell) * smoothstep(0.85, 0.6, swell) + smoothstep(0.62, 0.8, swell) * 0.6;
-        sea += float3(0.12, 0.14, 0.18) * crest * smoothstep(0.0, 0.2, depth);
-        // the flash on the water, and the bolt's own reflection
-        sea += flash * env * (0.15 + 0.4 * crest) * exp(-depth * 2.5);
-        sea += mix(volt, flash, 0.5) * env * exp(-abs(p.x - strikeX) * 14.0) * exp(-depth * 4.0) * (0.4 + crest);
+        // the afterglow laid along the water near the horizon
+        sea += dusk * 0.28 * exp(-depth * 6.0) * (0.5 + crest);
+        sea += mix(volt, flash, 0.3) * 0.14 * crest * smoothstep(0.0, 0.2, depth);
+        sea += flash * sky * (0.15 + 0.45 * crest) * exp(-depth * 2.5);
+        for (int k = 0; k < 2; k++) {
+            sea += mix(volt, flash, 0.5) * env[k] * exp(-abs(p.x - strikeX[k]) * 12.0) * exp(-depth * 3.5) * (0.5 + crest);
+        }
         col = sea;
-        col += float3(0.1, 0.12, 0.16) * exp(-depth * 30.0) * 0.4;
+        col += dusk * exp(-depth * 40.0) * 0.18;
     }
 
     // ---- the lighthouse on its rock, turning its beam
@@ -3237,7 +3324,6 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
         float angle = t * 0.8;
         float facing = cos(angle);
         float toward = sin(angle);
-        // the beam: a long cone out to one side, fading with distance
         float2 q = p - lamp;
         float dir = facing > 0.0 ? 1.0 : -1.0;
         float along = q.x * dir;
@@ -3245,27 +3331,25 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
             float spread = 0.05 + along * 0.12;
             float cone = exp(-pow(q.y / spread, 2.0)) * exp(-along * 0.8) * abs(facing);
             float haze = 0.6 + 0.4 * vnoise(float2(along * 3.0 - t, q.y * 10.0));
-            col += float3(1.0, 0.95, 0.78) * cone * haze * 0.3;
+            col += mix(bolt, flash, 0.5) * cone * haze * 0.3;
         }
-        // the lamp, flaring when it looks straight at us
-        col += float3(1.0, 0.95, 0.8) * exp(-length(q) / (px * 6.0)) * (0.5 + 0.5 * max(toward, 0.0));
-        col += float3(1.0, 0.9, 0.7) * exp(-length(q) * 9.0) * pow(max(toward, 0.0), 6.0) * 0.6;
-        // the tower: tapering, banded, lit by the flash
+        col += mix(bolt, flash, 0.6) * exp(-length(q) / (px * 6.0)) * (0.5 + 0.5 * max(toward, 0.0));
+        col += bolt * exp(-length(q) * 9.0) * pow(max(toward, 0.0), 6.0) * 0.6;
         float2 tq = p - base;
         float halfWidth = mix(0.035, 0.022, clamp(tq.y / 0.3, 0.0, 1.0));
         if (tq.y > 0.0 && tq.y < 0.31 && abs(tq.x) < halfWidth) {
             float band = step(0.5, fract(tq.y * 14.0));
-            col = mix(float3(0.05, 0.05, 0.07), float3(0.12, 0.08, 0.09), band) + flash * env * 0.15;
+            col = mix(night * 1.4, deep * 1.1, band) + dusk * 0.08 * (tq.x < 0.0 ? 1.0 : 0.3) + flash * sky * 0.18;
         }
         if (tq.y >= 0.31 && tq.y < 0.35 && abs(tq.x) < 0.026) {
-            col = float3(0.9, 0.85, 0.7) * (0.6 + 0.4 * max(toward, 0.0));
+            col = mix(bolt, flash, 0.6) * (0.6 + 0.4 * max(toward, 0.0));
         }
         if (p.y < rock && p.y > horizon - 0.08) {
-            col = float3(0.015, 0.018, 0.025) + flash * env * 0.06;
+            col = night * 0.6 + flash * sky * 0.07;
         }
     }
 
-    // ---- rain, slanting down in sheets at three depths
+    // ---- rain, slanting down at three depths, lit by every flash
     {
         float lean = 0.22;
         for (int layer = 0; layer < 3; layer++) {
@@ -3275,20 +3359,27 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
             float2 rp = float2(r.x * scale, r.y * scale * 0.18 + t * (2.2 + fl * 0.8));
             float2 id = floor(rp);
             float h = hash21(id + fl * 5.0);
-            if (h > 0.55) {
+            if (h > 0.62) {
                 float2 f = fract(rp);
                 float x = abs(f.x - 0.5 - (h - 0.5) * 0.6);
                 float streak = smoothstep(0.06, 0.0, x) * smoothstep(0.0, 0.3, f.y) * smoothstep(1.0, 0.6, f.y);
-                col += mix(float3(0.35, 0.4, 0.5), flash, env) * streak * (0.12 + 0.05 * fl) * (1.0 + env * 2.0);
+                col += mix(volt * 0.6 + 0.15, flash, sky) * streak * (0.08 + 0.04 * fl) * (1.0 + sky * 2.0);
             }
         }
     }
 
-    // ---- the haze where sea meets sky, grain, vignette
-    col += float3(0.08, 0.09, 0.12) * exp(-abs(p.y - horizon) * 14.0) * (0.5 + env);
-    col += (fract(sin(dot(floor(uv * res) + fract(t * 3.0) * 97.0, float2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.014;
+    // ---- the pointer's charge: a corona that crackles now and then
+    {
+        float d = length(p - mouse);
+        float crackle = 0.7 + 0.3 * step(0.8, vnoise(float2(t * 9.0, 3.0)));
+        col += volt * exp(-d * 14.0) * 0.12 * crackle + plasma * exp(-d * 5.0) * 0.04;
+    }
+
+    // ---- the haze where sea meets sky, grain, a light vignette
+    col += mix(dusk, flash, sky) * exp(-abs(p.y - horizon) * 16.0) * (0.25 + 0.6 * sky);
+    col += (fract(sin(dot(floor(uv * res) + fract(t * 3.0) * 97.0, float2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.012;
     float2 vq = (uv - 0.5) * 2.0;
-    col *= 1.0 - 0.45 * dot(vq, vq) * 0.5;
+    col *= 1.0 - 0.3 * dot(vq, vq) * 0.5;
     return float4(max(col, 0.0), 1.0);
 }
 "#,
@@ -3368,11 +3459,67 @@ const PHOSPHOR_VARIANTS: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// Tempest's colour variants: the same storm under another sky. Each swaps the
+/// charge, the flash, the bolt's tint, the plasma haze, the afterglow and the
+/// two shades of the night.
+const TEMPEST_PALETTE: &[&str] = &[
+    "float3 volt   = float3(0.36, 0.66, 1.00);",
+    "float3 flash  = float3(0.93, 0.95, 1.00);",
+    "float3 bolt   = float3(1.00, 0.89, 0.36);",
+    "float3 plasma = float3(0.66, 0.45, 1.00);",
+    "float3 dusk   = float3(1.00, 0.45, 0.62);",
+    "float3 night  = float3(0.014, 0.026, 0.090);",
+    "float3 deep   = float3(0.055, 0.095, 0.300);",
+];
+
+const TEMPEST_VARIANTS: &[(&str, &[&str])] = &[
+    // Supercell: a violet supercell, orchid haze, cyan bolts, a coral sunset.
+    (
+        "tempest-supercell",
+        &[
+            "float3 volt   = float3(0.70, 0.49, 1.00);",
+            "float3 flash  = float3(0.96, 0.93, 1.00);",
+            "float3 bolt   = float3(0.50, 0.94, 1.00);",
+            "float3 plasma = float3(1.00, 0.44, 0.82);",
+            "float3 dusk   = float3(1.00, 0.52, 0.42);",
+            "float3 night  = float3(0.030, 0.012, 0.080);",
+            "float3 deep   = float3(0.150, 0.050, 0.300);",
+        ],
+    ),
+    // Firestorm: dry lightning over a wildfire, ember charge, ice-white bolts.
+    (
+        "tempest-firestorm",
+        &[
+            "float3 volt   = float3(1.00, 0.42, 0.24);",
+            "float3 flash  = float3(1.00, 0.95, 0.90);",
+            "float3 bolt   = float3(0.62, 0.87, 1.00);",
+            "float3 plasma = float3(0.88, 0.48, 1.00);",
+            "float3 dusk   = float3(1.00, 0.62, 0.20);",
+            "float3 night  = float3(0.060, 0.018, 0.012);",
+            "float3 deep   = float3(0.300, 0.080, 0.040);",
+        ],
+    ),
+    // Aurora: a polar storm, aurora-green charge, pink bolts, a violet glow.
+    (
+        "tempest-aurora",
+        &[
+            "float3 volt   = float3(0.24, 0.96, 0.71);",
+            "float3 flash  = float3(0.93, 1.00, 0.97);",
+            "float3 bolt   = float3(1.00, 0.56, 0.85);",
+            "float3 plasma = float3(0.50, 0.72, 1.00);",
+            "float3 dusk   = float3(0.62, 0.45, 1.00);",
+            "float3 night  = float3(0.008, 0.040, 0.040);",
+            "float3 deep   = float3(0.020, 0.150, 0.150);",
+        ],
+    ),
+];
+
 /// Each family of variants: the shader they're built from, the lines they
 /// swap, and the variants.
-const VARIANT_FAMILIES: [(&str, &[&str], &[(&str, &[&str])]); 2] = [
+const VARIANT_FAMILIES: [(&str, &[&str], &[(&str, &[&str])]); 3] = [
     ("arcane", ARCANE_PALETTE, ARCANE_VARIANTS),
     ("phosphor", PHOSPHOR_PALETTE, PHOSPHOR_VARIANTS),
+    ("tempest", TEMPEST_PALETTE, TEMPEST_VARIANTS),
 ];
 
 /// The variants' sources, built from their family's once and kept for the

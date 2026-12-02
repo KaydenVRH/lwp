@@ -70,7 +70,7 @@ frame costs.
 | `frost` | Aurora curtains over icy peaks, a frozen lake holding their light, snow at three depths, frost in the corners that the pointer warms away. |
 | `phosphor` | The desktop as a green-screen tube: a vector landscape, a turning wireframe planet, a radar sweep, an oscilloscope, a hex dump. The pointer is a light pen. |
 | `sakura` | A night garden: a great moon over misty hills, a cherry tree in blossom, a pond with drifting lanterns, petals on a breeze that swirl off the pointer, fireflies. |
-| `tempest` | A thunderstorm at sea: forking bolts drawn toward the pointer, a heaving sea catching the flash, a lighthouse sweeping through the rain. |
+| `tempest` | An electric storm at twilight over the sea: cloud lit cell by cell with heat lightning, bolts on two clocks drawn toward the pointer, current crawling along the cloud base, a rose afterglow on the horizon, a lighthouse sweeping through the rain. Variants: `tempest-supercell`, `tempest-firestorm`, `tempest-aurora`. |
 | `plasma`, `aurora`, `rings` | Simpler studies. |
 
 ### Writing one
