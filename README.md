@@ -71,6 +71,7 @@ frame costs.
 | `phosphor` | The desktop as a green-screen tube: a vector landscape, a turning wireframe planet, a radar sweep, an oscilloscope, a hex dump. The pointer is a light pen. |
 | `sakura` | A night garden: a great moon over misty hills, a cherry tree in blossom, a pond with drifting lanterns, petals on a breeze that swirl off the pointer, fireflies. |
 | `tempest` | An electric storm at twilight over the sea: cloud lit cell by cell with heat lightning, bolts on two clocks drawn toward the pointer, current crawling along the cloud base, a rose afterglow on the horizon, a lighthouse sweeping through the rain. Variants: `tempest-supercell`, `tempest-firestorm`, `tempest-aurora`. |
+| `obsidian` | A slab of knapped volcanic glass, face on: conchoidal flake scars rippled with rings, sharp ridges catching a slow wheeling light cold white, a lamp that follows the pointer, ember fissures breathing deep in the glass (and pulsing with the music), and a polish band sweeping across it now and then. |
 | `plasma`, `aurora`, `rings` | Simpler studies. |
 
 ### Writing one

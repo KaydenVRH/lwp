@@ -3384,6 +3384,197 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
 }
 "#,
     ),
+    (
+        "obsidian",
+        r#"
+// Obsidian — a slab of polished volcanic glass, seen face on. Its surface is
+// knapped: overlapping conchoidal scars, each a shell of ripple rings running
+// out from where a flake was struck off. A slow light wheels round the slab
+// and its ridges catch it cold white; a second light follows the pointer.
+// Deep in the glass, ember-lit fissures breathe (and pulse with the music),
+// seen through it, shifting a little with the pointer as if behind glass.
+// Now and then a band of light polishes across the whole face.
+static float hash21(float2 p) {
+    p = fract(p * float2(234.34, 435.345));
+    p += dot(p, p + 34.23);
+    return fract(p.x * p.y);
+}
+static float2 hash22(float2 p) {
+    float n = hash21(p);
+    return float2(n, hash21(p + n * 19.19));
+}
+static float vnoise(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 w = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash21(i), hash21(i + float2(1, 0)), w.x),
+               mix(hash21(i + float2(0, 1)), hash21(i + float2(1, 1)), w.x), w.y);
+}
+static float fbm(float2 p) {
+    float v = 0.0, a = 0.5;
+    for (int i = 0; i < 3; i++) { v += a * vnoise(p); p = p * 2.07 + 11.0; a *= 0.5; }
+    return v;
+}
+// The knapped surface: tiled with flake scars, each the patch nearest one
+// flake, rippled with rings round the point it was struck from (just off
+// the patch, so the rings fan across it, crowding in toward it). Where two
+// scars meet the glass comes to a sharp ridge. Gives the slope of the
+// surface and how far p is from a ridge, both in the scars' own units.
+static float3 knapped(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float f1 = 9.0, f2 = 9.0;
+    float2 s1 = float2(0.0), id1 = float2(0.0);
+    for (int y = -1; y <= 1; y++)
+    for (int x = -1; x <= 1; x++) {
+        float2 g = float2(x, y);
+        float2 r = g + hash22(i + g) - f;
+        float d = dot(r, r);
+        if (d < f1) { f2 = f1; f1 = d; s1 = r; id1 = i + g; }
+        else if (d < f2) { f2 = d; }
+    }
+    float h = hash21(id1 * 1.31);
+    float ang = h * 6.2832;
+    // the strike point, out beyond the scar's own site
+    float2 c = s1 + float2(cos(ang), sin(ang)) * (0.75 + 0.35 * hash21(id1 + 4.0));
+    float2 d = -c;
+    float r = max(length(d), 1e-3);
+    float k = 26.0 + 16.0 * h;
+    float phase = r * k - sqrt(r) * 16.0;
+    float env = exp(-r * 0.9) * smoothstep(0.05, 0.3, r);
+    float ring = 0.018 * env * (cos(phase) * (k - 8.0 / sqrt(r)) - 1.1 * sin(phase));
+    // the scar dished a little toward its strike point, as a flake's is
+    float dish = 0.06 * (1.0 - env);
+    float2 slope = (ring + dish) * d / r;
+    return float3(slope, (sqrt(f2) - sqrt(f1)) * 0.5);
+}
+// How near the edge between two Voronoi cells p is (0 on it), and an id for
+// the pair. One pass: the gap between the nearest and second-nearest cells.
+static float2 fissure(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float f1 = 9.0, f2 = 9.0;
+    float2 c1 = float2(0.0), c2 = float2(0.0);
+    for (int y = -1; y <= 1; y++)
+    for (int x = -1; x <= 1; x++) {
+        float2 g = float2(x, y);
+        float2 r = g + hash22(i + g) - f;
+        float d = dot(r, r);
+        if (d < f1) { f2 = f1; c2 = c1; f1 = d; c1 = i + g; }
+        else if (d < f2) { f2 = d; c2 = i + g; }
+    }
+    return float2((sqrt(f2) - sqrt(f1)) * 0.5, hash21(min(c1, c2) * 1.3 + max(c1, c2) * 2.9));
+}
+
+fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]]) {
+    float2 res = u.resolution;
+    float aspect = res.x / max(res.y, 1.0);
+    float t = u.time;
+    float2 uv = in.uv;
+    float2 p = (uv - 0.5) * float2(aspect, 1.0) * 2.0;
+    float px = 2.0 / max(res.y, 1.0);
+    // the pointer arrives in pixels from the bottom left
+    float2 mouse = (u.mouse / max(res, float2(1.0)) - 0.5) * float2(aspect, 1.0) * 2.0;
+    float bass = (u.spectrum[0].x + u.spectrum[0].y + u.spectrum[0].z + u.spectrum[0].w) * 0.25;
+
+    float3 sheen = float3(0.67, 0.64, 0.79);
+    float3 glint = float3(0.95, 0.95, 0.98);
+    float3 ember = float3(1.00, 0.42, 0.17);
+    float3 glass = float3(0.008, 0.008, 0.011);
+
+    // ---- the surface: its slope, from the height field
+    float scale = 1.35;
+    // bent, so the ridges where scars meet curve as conchoidal breaks do
+    float2 kp = p * scale + float2(11.0, 3.0);
+    kp += (float2(vnoise(kp * 0.9), vnoise(kp * 0.9 + 7.3)) - 0.5) * 0.7;
+    float3 knap = knapped(kp);
+    // later, smaller flakes struck off over the big scars in patches, so
+    // the face isn't tiled evenly
+    float later = smoothstep(0.55, 0.63, vnoise(kp * 0.55 + 3.7));
+    if (later > 0.0) {
+        float3 fine = knapped(kp * 2.3 + float2(5.1, 1.7));
+        fine.z /= 2.3;
+        knap.xy = mix(knap.xy, fine.xy, later);
+        knap.z = mix(knap.z, min(knap.z, fine.z), later);
+    }
+    // a faint unevenness over it all, so no stretch is quite flat
+    float2 slope = knap.xy + (float2(vnoise(p * 7.0), vnoise(p * 7.0 + 5.2)) - 0.5) * 0.04;
+    float ridge = knap.z / scale;
+    float3 n = normalize(float3(-slope, 1.0));
+    float3 v = float3(0.0, 0.0, 1.0);
+
+    // ---- deep in the glass: crooked fissures lit by the heat below,
+    // breathing, seen through the surface (bent by its slope)
+    float3 col = glass;
+    {
+        float2 depth = p * 1.1 + (mouse - p) * 0.025 + slope * 0.06 + float2(3.1, 7.7);
+        float smoke = fbm(depth * 0.7 + float2(t * 0.01, 0.0));
+        float live = smoothstep(0.45, 0.66, smoke);
+        if (live > 0.0) {
+            float2 bent = depth * 1.6 + (float2(vnoise(depth * 4.0), vnoise(depth * 4.0 + 9.0)) - 0.5) * 0.35;
+            float2 f = fissure(bent);
+            float breath = 0.55 + 0.45 * sin(t * 0.4 + vnoise(depth * 1.3) * 14.0);
+            float lit = live * (breath + bass * 1.4);
+            col += mix(ember, float3(1.0, 0.75, 0.5), 0.25) * exp(-f.x * 90.0) * lit * 0.5;
+            col += ember * exp(-f.x * 14.0) * lit * 0.07;
+        }
+        // a smoky violet depth where no heat reaches
+        col += sheen * 0.016 * smoke;
+    }
+
+    // ---- the polish. A soft light wheels slowly round the slab: each
+    // scar's rings take it as bands of sheen on the side that faces it, the
+    // steepest of them catching it cold white; the ridges between scars
+    // glint where they lie across it. The pointer is a lamp held close.
+    float a = t * 0.07;
+    float2 dir = float2(cos(a), sin(a));
+    float lit = dot(slope, dir);
+    col += sheen * (0.018 + 0.11 * smoothstep(0.0, 0.32, lit) + 0.04 * smoothstep(0.0, -0.4, -abs(lit)));
+    col += glint * smoothstep(0.2, 0.42, lit) * 0.3;
+    float edge = exp(-ridge * 260.0);
+    col += mix(sheen, glint, 0.6) * edge * (0.022 + 0.45 * pow(abs(dot(normalize(slope + 1e-4), dir)), 3.0));
+    {
+        float2 toMouse = mouse - p;
+        float near = exp(-dot(toMouse, toMouse) * 2.6);
+        float2 towards = toMouse / max(length(toMouse), 1e-3);
+        float lm = dot(slope, towards);
+        col += (sheen * smoothstep(0.0, 0.3, lm) * 0.12 + glint * smoothstep(0.28, 0.48, lm) * 0.35
+                + glint * edge * 0.2) * near;
+    }
+    // the slab's face, faintly lit in the sheen toward the top
+    col += sheen * 0.01 * (0.5 + 0.5 * p.y);
+
+    // ---- now and then, a band of light polishing across the whole face
+    {
+        float period = 24.0;
+        float since = fmod(t + 6.0, period);
+        float sweep = mix(-aspect - 1.6, aspect + 1.6, clamp(since / 2.6, 0.0, 1.0));
+        float across = (p.x + p.y * 0.55) - sweep + dot(slope, float2(0.6, 0.3)) * 0.8;
+        float band = exp(-across * across * 30.0) * step(since, 2.6);
+        col += mix(sheen, glint, 0.55) * band * 0.22;
+    }
+
+    // ---- flecks: tiny facets that wink as the light crosses them
+    {
+        float2 sp = p * 90.0;
+        float2 id = floor(sp);
+        float hh = hash21(id);
+        if (hh > 0.993) {
+            float d = length(fract(sp) - 0.5);
+            float facing = 0.5 + 0.5 * sin(a * 9.0 + hh * 80.0);
+            col += glint * exp(-d * 10.0) * pow(facing, 10.0) * 0.5;
+        }
+    }
+
+    // ---- grain, a vignette into the black
+    col += (fract(sin(dot(floor(uv * res) + fract(t * 3.0) * 97.0, float2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.008;
+    float2 vq = (uv - 0.5) * 2.0;
+    col *= 1.0 - 0.4 * dot(vq, vq) * 0.5;
+    (void)px;
+    return float4(max(col, 0.0), 1.0);
+}
+"#,
+    ),
 ];
 
 /// Arcane's colour variants: the same astrolabe, recoloured. Each swaps the
