@@ -1091,7 +1091,446 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
     (
         "neon",
         r#"
-// Neon — a synthwave city at night. A sunset sky over a huge striped sun; a
+// Neon — a rain-soaked street at night. You stand in the middle of the road
+// looking down a canyon of towers; blade signs hang off the walls on both
+// sides, their glyphs buzzing in magenta, cyan and gold, now and then one
+// stuttering; strings of bulbs sag across the street on cables. At the end of
+// the street, across a crosswalk, a tower carries a great neon equaliser: the
+// music kshell is playing, bass in the middle, in tubes that climb from cyan
+// to magenta to gold (with nothing playing it idles in a slow dim swell). The
+// road is wet: puddles mirror it all, streaked and broken by rain rings, and
+// the rain itself catches the neon as it falls. Searchlights sweep the smog.
+static float hash21(float2 p) {
+    p = fract(p * float2(234.34, 435.345));
+    p += dot(p, p + 34.23);
+    return fract(p.x * p.y);
+}
+static float vnoise(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 w = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash21(i), hash21(i + float2(1, 0)), w.x),
+               mix(hash21(i + float2(0, 1)), hash21(i + float2(1, 1)), w.x), w.y);
+}
+static float hair(float d, float w) { return 1.0 - smoothstep(0.0, w, d); }
+static float sdSeg(float2 p, float2 a, float2 b) {
+    float2 pa = p - a, ba = b - a;
+    float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    return length(pa - ba * h);
+}
+static float sdBox(float2 p, float2 b) {
+    float2 d = abs(p) - b;
+    return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
+}
+
+constant float3 MAGENTA = float3(1.00, 0.18, 0.59);
+constant float3 CYAN    = float3(0.00, 0.94, 1.00);
+constant float3 GOLD    = float3(1.00, 0.82, 0.25);
+constant float3 VIOLET  = float3(0.56, 0.36, 1.00);
+constant float3 NIGHT   = float3(0.043, 0.016, 0.094);
+
+constant float HALF  = 5.5;   // half the street, wall to wall
+constant float WALLS = 20.0;  // where the walls stop: the cross street
+constant float END   = 25.0;  // the tower across it
+constant int   SIGNS = 10;
+
+// ---- the blade signs, alternating sides down the street
+struct Sign { float z; float side; float y0; float h; float3 c; float on; float seed; };
+
+static Sign blade(int i, float t) {
+    float fi = float(i);
+    float h1 = hash21(float2(fi, 3.1));
+    float h2 = hash21(float2(fi, 7.7));
+    float h3 = hash21(float2(fi, 1.9));
+    Sign s;
+    s.side = (i % 2 == 0) ? -1.0 : 1.0;
+    s.z = 4.5 + fi * 1.5 + h1 * 0.5;
+    s.y0 = 3.0 + h2 * 2.5;
+    s.h = 2.6 + h3 * 3.6;
+    int pick = int(h1 * 3.0 + h2 * 2.0 + fi) % 4;
+    s.c = pick == 0 ? MAGENTA : (pick == 1 ? CYAN : (pick == 2 ? VIOLET : GOLD));
+    // steady mostly; now and then one stutters for a moment
+    float cyc = fract(t * 0.05 + h3 * 7.0);
+    float stutter = step(cyc, 0.05) * step(0.45, fract(sin(t * 47.0 + fi * 13.0) * 4375.5));
+    s.on = 1.0 - stutter * 0.9;
+    s.seed = fi * 17.0 + 3.0;
+    return s;
+}
+
+// a made-up glyph: a few strokes on a 3x3 lattice of the unit square
+static float glyph(float2 q, float seed) {
+    float d = 1e3;
+    for (int k = 0; k < 5; k++) {
+        float fk = float(k);
+        float2 a = floor(float2(hash21(float2(seed, fk * 1.7)), hash21(float2(seed + 3.3, fk * 2.9))) * 2.999) * 0.5;
+        float dir = hash21(float2(seed + 9.1, fk));
+        float2 step2 = dir < 0.5 ? float2(0.5, 0.0) : float2(0.0, 0.5);
+        if (hash21(float2(seed + 5.0, fk)) > 0.6) step2 *= 2.0;
+        float2 b = a + step2;
+        b = select(b, a - step2, b > 1.0);
+        d = min(d, sdSeg(q, a, b));
+    }
+    return d;
+}
+
+// light thrown on a surface at pos by the signs
+static float3 spill(float3 pos, thread const Sign *signs, float pulse) {
+    float3 l = float3(0.0);
+    for (int i = 0; i < SIGNS; i++) {
+        Sign s = signs[i];
+        float3 c = float3(s.side * (HALF - 0.55), s.y0 + s.h * 0.5, s.z);
+        float3 d = pos - c;
+        d.y /= max(s.h * 0.35, 1.0);
+        l += s.c * s.on / (1.0 + dot(d, d) * 0.9);
+    }
+    return l * pulse;
+}
+
+// the music: band k of 32, lowest first
+static float band(constant Uniforms &u, int k) { return u.spectrum[k / 4][k % 4]; }
+
+// ---- the sky: smog lit from below, searchlights, passing aircraft
+static float3 skyAt(float3 rd, float t) {
+    float e = rd.y;
+    float3 col = mix(float3(0.24, 0.06, 0.24), NIGHT, smoothstep(-0.02, 0.45, e));
+    float2 cp = rd.xz / max(e + 0.08, 0.06) * 0.6 + float2(t * 0.015, 0.0);
+    float cl = vnoise(cp) * 0.6 + vnoise(cp * 2.3 + 4.0) * 0.4;
+    col += mix(MAGENTA, VIOLET, 0.4) * smoothstep(0.35, 0.9, cl) * 0.22 * exp(-max(e, 0.0) * 3.0);
+    // two searchlights behind the end tower
+    for (int k = 0; k < 2; k++) {
+        float fk = float(k);
+        float ang = sin(t * (0.11 + fk * 0.04) + fk * 2.4) * 0.55 + (fk - 0.5) * 0.5;
+        float2 dir = float2(sin(ang), cos(ang));
+        float2 from = float2((fk - 0.5) * 0.5, 0.0);
+        float2 q = float2(rd.x / max(rd.z, 0.1), e / max(rd.z, 0.1)) - from;
+        float along = dot(q, dir);
+        float across = abs(q.x * dir.y - q.y * dir.x);
+        col += mix(CYAN, float3(0.8, 0.9, 1.0), 0.5) * exp(-across / (0.015 + along * 0.06)) * step(0.0, along) * exp(-along * 1.6) * 0.18;
+    }
+    // aircraft crossing, a light blinking red
+    float2 sp = float2(rd.x / max(rd.z, 0.1), e / max(rd.z, 0.1));
+    for (int k = 0; k < 2; k++) {
+        float fk = float(k);
+        float x = fract(t * 0.012 + fk * 0.53) * 4.0 - 2.0;
+        float2 c = float2(x, 0.55 + fk * 0.25);
+        float blink = step(0.85, fract(t * 0.9 + fk * 0.3));
+        col += float3(1.0, 0.2, 0.25) * exp(-length(sp - c) * 300.0) * blink * 2.0;
+        col += float3(0.9, 0.95, 1.0) * exp(-length(sp - c - float2(0.01, 0.0)) * 500.0) * 0.8;
+    }
+    return col;
+}
+
+// ---- the street's walls
+static float3 wallAt(float3 h, float side, float fp, float t, float pulse, thread const Sign *signs) {
+    float seg = floor((h.z + side * 2.3) / 6.5);
+    float hb = 9.0 + 22.0 * hash21(float2(seg, side + 3.0));
+    float3 base = float3(0.030, 0.014, 0.055) * (0.7 + 0.6 * hash21(float2(seg, side)));
+    float3 col = base;
+    float2 aa = float2(fp * 1.5);
+    if (h.y < 3.4) {
+        // the storefronts: lit glass, mullions, a sill
+        float sf = fract((h.z + side * 2.3) / 3.25);
+        float shop = floor((h.z + side * 2.3) / 3.25);
+        float hs = hash21(float2(shop, side * 5.0));
+        float3 glow = hs > 0.66 ? float3(1.0, 0.55, 0.30) : (hs > 0.33 ? CYAN * 0.8 : MAGENTA * 0.8);
+        float pane = smoothstep(0.08, 0.08 + aa.x, sf) * smoothstep(0.92, 0.92 - aa.x, sf)
+                   * smoothstep(0.6, 0.6 + aa.y, h.y) * smoothstep(3.0, 3.0 - aa.y, h.y);
+        float lit = step(0.25, hs);
+        col = mix(col, glow * (0.12 + 0.14 * vnoise(float2(h.z * 3.0, h.y * 2.0))) * lit, pane);
+        col += glow * hair(abs(h.y - 3.15), 0.05 + fp) * 0.5 * lit;
+    } else {
+        // the windows, storey by storey
+        float2 w = float2((h.z + side * 2.3) / 1.1, (h.y - 3.6) / 1.8);
+        float2 wi = floor(w);
+        float2 wf = fract(w);
+        float2 fw = fwidth(w) + 1e-4;
+        float pane = smoothstep(0.2, 0.2 + fw.x, wf.x) * smoothstep(0.8, 0.8 - fw.x, wf.x)
+                   * smoothstep(0.25, 0.25 + fw.y, wf.y) * smoothstep(0.8, 0.8 - fw.y, wf.y);
+        float hw = hash21(wi + side * 31.0);
+        float lit = step(0.78, hw) * (0.5 + 0.5 * vnoise(float2(wi.x * 3.0 + wf.x * 4.0, wi.y * 7.0 + wf.y * 2.0)));
+        lit *= 0.75 + 0.25 * step(0.5, fract(wf.y * 6.0));
+        float3 wc = hw > 0.95 ? CYAN : (hw > 0.9 ? MAGENTA : float3(1.0, 0.62, 0.38));
+        // a few flicker as screens do
+        float tv = step(0.97, hash21(wi + 9.0)) * (0.5 + 0.5 * sin(t * 9.0 + hw * 40.0));
+        col += wc * pane * (lit * 0.22 + tv * 0.25) * (1.0 - smoothstep(0.0, 1.0, max(fw.x, fw.y) * 2.0) * 0.6);
+        // a ledge every storey
+        col += base * 1.5 * hair(abs(wf.y - 0.05), fw.y * 1.5 + 0.04);
+    }
+    // the seams between buildings, and their tops catching the smog's glow
+    float sx = fract((h.z + side * 2.3) / 6.5);
+    col *= 0.6 + 0.4 * smoothstep(0.0, 0.02 + fp, sx);
+    col += mix(MAGENTA, VIOLET, 0.5) * hair(hb - h.y, 0.12 + fp) * 0.35;
+    col += spill(h, signs, pulse) * 0.10;
+    return col;
+}
+
+// ---- the equaliser on the end tower: x -5…5, y 4…11
+static float3 equaliser(float2 b, float fp, float t, float pulse, float music, constant Uniforms &u) {
+    float3 col = float3(0.012, 0.006, 0.025);
+    float2 c = b - float2(0.0, 7.5);
+    // the double tube round it
+    float fr = sdBox(c, float2(4.9, 3.4));
+    col += CYAN * (hair(abs(fr), 0.035 + fp) * 1.2 + exp(-abs(fr) * 9.0) * 0.18) * pulse;
+    float fr2 = sdBox(c, float2(4.72, 3.22));
+    col += MAGENTA * (hair(abs(fr2), 0.025 + fp) * 0.9 + exp(-abs(fr2) * 12.0) * 0.12) * pulse;
+    // 64 columns, the 32 bands mirrored about the middle, bass in the middle
+    float x = (b.x + 4.5) / 9.0;
+    float y = (b.y - 4.5) / 6.0;
+    if (x > 0.0 && x < 1.0 && y > -0.02 && y < 1.02) {
+        float fc = x * 64.0;
+        float ci = floor(fc);
+        int k = int(ci < 32.0 ? 31.0 - ci : ci - 32.0);
+        float level = band(u, k);
+        // nothing playing: a slow, dim swell so the sign isn't dead
+        float idle = 0.10 + 0.07 * sin(t * 0.9 - float(k) * 0.35) + 0.03 * sin(t * 2.3 + float(k) * 1.1);
+        level = mix(idle, level, music);
+        float rows = 18.0;
+        float fy = y * rows;
+        float ri = floor(fy);
+        float2 cell = float2(fract(fc) - 0.5, fract(fy) - 0.5) * float2(9.0 / 64.0, 6.0 / rows);
+        float d = sdBox(cell, float2(9.0 / 64.0 * 0.28, 6.0 / rows * 0.14)) - 0.02;
+        float hgt = (ri + 0.5) / rows;
+        float3 tube = hgt < 0.5 ? mix(CYAN, VIOLET, hgt * 2.0) : (hgt < 0.82 ? mix(VIOLET, MAGENTA, (hgt - 0.5) / 0.32) : mix(MAGENTA, GOLD, (hgt - 0.82) / 0.18));
+        float lit = step(hgt, level);
+        float bright = mix(0.55, 1.0, music) * pulse;
+        col += tube * hair(d, 0.012 + fp) * (lit * 1.3 * bright + 0.05);
+        col += tube * exp(-max(d, 0.0) * 40.0) * lit * 0.25 * bright;
+        // the column's glow rising behind the tubes
+        col += tube * smoothstep(level, level - 0.3, y) * 0.05 * bright;
+    }
+    return col;
+}
+
+// ---- the end tower's face
+static float3 towerAt(float3 h, float fp, float t, float pulse, float music, constant Uniforms &u, thread const Sign *signs) {
+    if (abs(h.x) < 5.3 && h.y > 3.9 && h.y < 11.1) {
+        return equaliser(h.xy, fp, t, pulse, music, u);
+    }
+    float3 col = float3(0.026, 0.012, 0.05);
+    float2 w = float2(h.x / 0.9, (h.y - 3.4) / 1.5);
+    float2 wi = floor(w);
+    float2 wf = fract(w);
+    float2 fw = fwidth(w) + 1e-4;
+    float pane = smoothstep(0.2, 0.2 + fw.x, wf.x) * smoothstep(0.8, 0.8 - fw.x, wf.x)
+               * smoothstep(0.25, 0.25 + fw.y, wf.y) * smoothstep(0.8, 0.8 - fw.y, wf.y);
+    float hw = hash21(wi + 77.0);
+    float blinds = 0.75 + 0.25 * step(0.5, fract(wf.y * 6.0));
+    col += float3(1.0, 0.62, 0.38) * pane * step(0.8, hw) * 0.16 * blinds * (0.6 + 0.4 * vnoise(wi * 3.0 + wf)) * step(3.4, h.y);
+    // the arcade at street level
+    if (h.y < 3.0) col += mix(GOLD, MAGENTA, 0.5 + 0.5 * sin(h.x * 0.7)) * 0.22 * smoothstep(3.0, 0.5, h.y);
+    col += spill(h, signs, pulse) * 0.06;
+    col += mix(MAGENTA, VIOLET, 0.5) * hair(30.0 - h.y, 0.15 + fp) * 0.4;
+    return col;
+}
+
+// ---- one ray through the street, the road excepted: what it meets first
+// within tMax, and how far that is (1e9 for the sky)
+static float3 scene(float3 ro, float3 rd, float tMax, float pxa, float t, float pulse, float music,
+                    constant Uniforms &u, thread const Sign *signs, thread float &dist) {
+    dist = 1e9;
+    float3 col = float3(0.0);
+    int what = 0; // 0 sky, 1 left wall, 2 right wall, 3 tower, 4 sign
+    float3 hp = float3(0.0);
+    Sign hitSign;
+    hitSign.z = 0.0; hitSign.side = 0.0; hitSign.y0 = 0.0; hitSign.h = 0.0;
+    hitSign.c = float3(0.0); hitSign.on = 0.0; hitSign.seed = 0.0;
+
+    // walls
+    for (int s = 0; s < 2; s++) {
+        float side = s == 0 ? -1.0 : 1.0;
+        if (rd.x * side <= 0.0) continue;
+        float tw = (side * HALF - ro.x) / rd.x;
+        float3 h = ro + rd * tw;
+        if (tw > 0.0 && tw < dist && h.z < WALLS && h.y > 0.0) {
+            float seg = floor((h.z + side * 2.3) / 6.5);
+            float hb = 9.0 + 22.0 * hash21(float2(seg, side + 3.0));
+            if (h.y < hb) { dist = tw; what = 1 + s; hp = h; }
+        }
+    }
+    // the tower across the cross street
+    if (rd.z > 0.0) {
+        float tt = (END - ro.z) / rd.z;
+        float3 h = ro + rd * tt;
+        if (tt < dist && abs(h.x) < 16.0 && h.y < 30.0) { dist = tt; what = 3; hp = h; }
+    }
+    // the blade signs
+    for (int i = 0; i < SIGNS; i++) {
+        Sign s = signs[i];
+        float ts = (s.z - ro.z) / rd.z;
+        if (ts <= 0.0 || ts >= dist) continue;
+        float3 h = ro + rd * ts;
+        float out = HALF - s.side * h.x;
+        if (out > 0.0 && out < 1.1 && h.y > s.y0 && h.y < s.y0 + s.h) {
+            dist = ts; what = 4; hp = h; hitSign = s;
+        }
+    }
+    if (dist > tMax) return float3(0.0);
+
+    float fp = dist * pxa;
+    if (what == 0) {
+        col = skyAt(rd, t);
+    } else if (what <= 2) {
+        col = wallAt(hp, what == 1 ? -1.0 : 1.0, fp, t, pulse, signs);
+    } else if (what == 3) {
+        col = towerAt(hp, fp, t, pulse, music, u, signs);
+    } else {
+        Sign s = hitSign;
+        float out = HALF - s.side * hp.x;
+        float2 lc = float2(out - 0.55, hp.y - (s.y0 + s.h * 0.5));
+        col = float3(0.02, 0.01, 0.035) + s.c * 0.05 * s.on;
+        float fr = abs(sdBox(lc, float2(0.46, s.h * 0.5 - 0.07)));
+        col += s.c * (hair(fr, 0.025 + fp) * 1.3 + exp(-fr * 22.0) * 0.25) * s.on * pulse;
+        // the glyphs, one above another
+        float v = hp.y - s.y0 - 0.25;
+        float n = floor((s.h - 0.5) / 0.95);
+        float ci = floor(v / 0.95);
+        if (ci >= 0.0 && ci < n) {
+            float2 q = float2((out - 0.17) / 0.76, fract(v / 0.95) * 0.95 / 0.76);
+            float dg = glyph(q, s.seed + ci * 5.0) * 0.76;
+            float3 core = mix(s.c, float3(1.0), 0.55);
+            col += core * hair(dg, 0.03 + fp) * s.on * 1.4 * pulse;
+            col += s.c * exp(-dg * 14.0) * 0.45 * s.on * pulse;
+        }
+    }
+
+    // the cables across the street, bulbs strung along them
+    for (int k = 0; k < 3; k++) {
+        float fk = float(k);
+        float zc = 5.5 + fk * 5.0;
+        float tc = (zc - ro.z) / rd.z;
+        if (tc <= 0.0 || tc >= dist) continue;
+        float3 h = ro + rd * tc;
+        if (abs(h.x) > HALF) continue;
+        float sx = h.x / HALF;
+        float cy = 8.0 + fk * 0.7 - 1.3 * (1.0 - sx * sx);
+        float fc = tc * pxa;
+        float dc = abs(h.y - cy);
+        col = mix(col, float3(0.01, 0.005, 0.02), hair(dc, 0.02 + fc * 1.5) * 0.9);
+        float bx = fract(h.x / 0.7) - 0.5;
+        float2 bd = float2(bx * 0.7, h.y - (cy - 0.12));
+        float3 bc = fmod(floor(h.x / 0.7) + fk, 3.0) < 1.0 ? GOLD : (fmod(floor(h.x / 0.7) + fk, 3.0) < 2.0 ? MAGENTA : CYAN);
+        col += bc * (hair(length(bd), 0.05 + fc) * 1.2 + exp(-length(bd) * 10.0) * 0.25) * pulse;
+    }
+
+    // haze: the street's air, thickening with distance, lit by the signs
+    float fog = 1.0 - exp(-min(dist, 60.0) * 0.035);
+    col = mix(col, float3(0.10, 0.03, 0.12), fog * 0.7);
+    // the signs' glow in the air between here and what the ray hit
+    for (int i = 0; i < SIGNS; i++) {
+        Sign s = signs[i];
+        float ts = (s.z - ro.z) / rd.z;
+        if (ts <= 0.0 || ts >= dist) continue;
+        float3 h = ro + rd * ts;
+        float out = HALF - s.side * h.x;
+        float dr = max(sdBox(float2(out - 0.55, h.y - (s.y0 + s.h * 0.5)), float2(0.55, s.h * 0.5)), 0.0);
+        col += s.c * exp(-dr * 1.6) * 0.09 * s.on * pulse;
+    }
+    // and the equaliser's
+    if (rd.z > 0.0 && dist > END - 0.01) {
+        float tt = (END - ro.z) / rd.z;
+        float3 h = ro + rd * tt;
+        float dr = max(sdBox(h.xy - float2(0.0, 7.5), float2(5.0, 3.5)), 0.0);
+        col += mix(VIOLET, MAGENTA, 0.5) * exp(-dr * 0.9) * 0.12 * pulse * mix(0.5, 1.0, music);
+    }
+    return col;
+}
+
+fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]]) {
+    float2 res = u.resolution;
+    float aspect = res.x / max(res.y, 1.0);
+    float t = u.time;
+    float2 uv = in.uv;
+    float2 p = (uv - 0.5) * float2(aspect, 1.0) * 2.0;
+    float px = 2.0 / max(res.y, 1.0);
+
+    float energy = 0.0;
+    for (int k = 0; k < 8; k++) energy += dot(u.spectrum[k], float4(1.0));
+    float music = smoothstep(0.1, 1.0, energy);
+    float bass = dot(u.spectrum[0], float4(0.25));
+    float pulse = 1.0 + 0.35 * bass * music;
+
+    float focal = 1.7;
+    float3 ro = float3(0.0, 1.7, 0.0);
+    float3 rd = normalize(float3(p.x, p.y + 0.30, focal));
+    float pxa = px / focal;
+
+    Sign signs[SIGNS];
+    for (int i = 0; i < SIGNS; i++) signs[i] = blade(i, t);
+
+    float tf = rd.y < 0.0 ? -ro.y / rd.y : 1e9;
+    float dist;
+    float3 col = scene(ro, rd, tf, pxa, t, pulse, music, u, signs, dist);
+
+    if (tf < dist) {
+        // ---- the wet road
+        float3 h = ro + rd * tf;
+        float fp = tf * pxa;
+        bool walk = abs(h.x) > HALF - 1.4 && h.z < WALLS;
+        float3 base = walk ? float3(0.035, 0.025, 0.05) : float3(0.018, 0.012, 0.028);
+        if (walk) {
+            float2 tile = abs(fract(h.xz / 1.1) - 0.5);
+            base *= 0.8 + 0.2 * smoothstep(0.47, 0.47 - fp * 2.0, max(tile.x, tile.y));
+        } else {
+            // the centre line, and a crosswalk before the tower
+            float dash = step(0.5, fract(h.z / 3.0)) * hair(abs(h.x), 0.07 + fp);
+            base += GOLD * dash * 0.12 * step(h.z, WALLS);
+            float zebra = step(WALLS + 0.8, h.z) * step(h.z, WALLS + 3.2) * step(0.5, fract(h.x / 1.0));
+            base += float3(0.10, 0.09, 0.12) * zebra;
+        }
+        // puddles: mirrors where the water stands, streaks elsewhere
+        float puddle = smoothstep(0.42, 0.58, vnoise(h.xz * float2(0.45, 0.25) + 3.0));
+        // rain rings
+        float2 cell = floor(h.xz * 1.6);
+        float2 cf = fract(h.xz * 1.6) - 0.5;
+        float hr = hash21(cell);
+        float ph = fract(t * 1.1 + hr * 7.0);
+        float rr = length(cf - (float2(hash21(cell + 1.7), hash21(cell + 4.3)) - 0.5) * 0.5);
+        float ring = hair(abs(rr - ph * 0.35), 0.03 + fp * 1.6) * (1.0 - ph) * exp(-tf * 0.08);
+        // the reflection: stretched toward you and smeared into
+        // streaks as wet asphalt does, sharp where the water stands
+        float streak = (vnoise(float2(h.x * 14.0, h.z * 0.35 + t * 0.4)) - 0.5) * mix(0.35, 0.05, puddle);
+        float2 wob = float2(vnoise(float2(h.x * 3.0, h.z * 1.5 + t * 0.5)), vnoise(float2(h.x * 2.0 + 9.0, h.z * 1.2))) - 0.5;
+        float3 rr3 = float3(rd.x + wob.x * 0.008 + ring * 0.006, -rd.y * 1.7 + 0.09 + streak * 0.2 + ring * 0.02, rd.z);
+        rr3 = normalize(rr3);
+        float rdist;
+        float3 refl = scene(h + float3(0.0, 0.01, 0.0), rr3, 1e9, pxa, t, pulse, music, u, signs, rdist);
+        float fres = 0.04 + 0.96 * pow(1.0 - abs(rd.y), 5.0);
+        float wet = mix(0.85, 1.25, puddle) * mix(0.75, 1.0, fres);
+        float fog = 1.0 - exp(-tf * 0.035);
+        col = mix(base + spill(h, signs, pulse) * 0.05, float3(0.10, 0.03, 0.12), fog * 0.7) + refl * wet;
+        col += float3(0.6, 0.5, 0.8) * ring * 0.15;
+    }
+
+    // ---- the rain, catching the neon
+    float lum = dot(col, float3(0.3, 0.5, 0.2));
+    for (int l = 0; l < 3; l++) {
+        float fl = float(l);
+        float sc = 55.0 + fl * 45.0;
+        float2 q = float2((p.x + p.y * 0.08) * sc, p.y * (3.0 + fl) + t * (2.2 + fl * 0.8));
+        float col_i = floor(q.x);
+        float hc = hash21(float2(col_i, fl * 7.0));
+        float y = fract(q.y + hc * 13.0);
+        float len = 0.10 + 0.08 * hc;
+        float streak = smoothstep(0.0, len * 0.3, y) * smoothstep(len, len * 0.5, y) * step(0.55, hc);
+        float thin = hair(abs(fract(q.x) - 0.5), 0.18);
+        col += (float3(0.55, 0.5, 0.7) * 0.05 + col * 0.6 + lum * 0.4) * streak * thin * (0.45 - fl * 0.1);
+    }
+
+    // ---- the lens: a little grain, scanlines, vignette
+    col *= 0.94 + 0.06 * sin(uv.y * res.y * 1.5);
+    col += (hash21(uv * res + fract(t * 7.0)) - 0.5) * 0.02;
+    float2 vq = (in.uv - 0.5) * 2.0;
+    col *= 1.0 - 0.3 * dot(vq, vq) * 0.5;
+    // a gentle tone curve so the tubes burn without clipping flat
+    col = col / (1.0 + col * 0.25);
+    return float4(max(col, 0.0), 1.0);
+}
+"#,
+    ),
+    (
+        "neon-classic",
+        r#"
+// Neon (classic) — a synthwave city at night. A sunset sky over a huge striped sun; a
 // cyberpunk skyline stands in front of it, windows flickering and neon signs
 // on the roofs; wireframe mountains frame it; a magenta grid floor rolls toward
 // you with the sun reflected in it. Washed in scanlines and grain, with a VHS

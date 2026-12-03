@@ -62,7 +62,7 @@ frame costs.
 |---|---|
 | `stark` | A workshop hologram: a light-grid floor, a gyroscope of rings round a hex core, data panels and signal tears. |
 | `arcane` | An astrolabe sigil: rune rings turning against each other round a heptagram, gyroscope hoops with moons riding them, a heart pulsing through the rings, ley lines carrying comets in. It follows the pointer, and with kshell it answers the menus: a bolt to each one and a circle of runes behind it. |
-| `neon` | A synthwave city: a striped sun behind a skyline, a rolling grid floor, VHS tracking. |
+| `neon` | A rain-soaked cyberpunk street: blade signs buzzing down both walls, strings of bulbs across it, a neon equaliser on the tower at its end (it plays kshell's music), the wet road mirroring it all. The old synthwave city is `neon-classic`. |
 | `eclipse` (also `solar-slate`) | Slates of glass hung in a sky over a dark planet round a crescent sun, washed gold as rings of sunlight roll out every ten seconds; Baily's beads, the diamond ring, corona streamers, falling stars. |
 | `eclipse-classic` | Totality: a black moon in a blazing turning corona, coronal mass ejections, the diamond ring, shadow bands round the horizon, planets trailing light. |
 | `abyss` | The deep sea: light shafts swaying down, caustics on the floor, glowing jellyfish drifting up, plankton and bubbles. |
@@ -135,7 +135,7 @@ opened at `hide at` and closed at `show at`. (`LWP_PULL="…"` does the same for
 first. Shaders read them as `u.spectrum[k / 4][k % 4]`; bands older than about
 half a second fade to nothing. `eclipse` draws them as a ring of gold
 filaments round the sun; `arcane` as the sigil's ring of ticks reaching out,
-its runes glowing and its heart swelling on the bass. (`LWP_SPECTRUM="…"` sets them for `shader-check`.)
+its runes glowing and its heart swelling on the bass; `neon` as the equaliser at the end of its street, bass in the middle. (`LWP_SPECTRUM="…"` sets them for `shader-check`.)
 
 **`/tmp/lwp/cover`** — `<seq> <level> <matte> <until> <x> <y>`: raise the
 wallpaper over the windows of the display whose frame starts at `x y` (AppKit
