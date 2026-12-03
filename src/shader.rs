@@ -1133,6 +1133,8 @@ constant float HALF  = 5.5;   // half the street, wall to wall
 constant float WALLS = 20.0;  // where the walls stop: the cross street
 constant float END   = 25.0;  // the tower across it
 constant int   SIGNS = 10;
+constant float CAMZ  = 9.0;
+constant float EQY   = 6.0;   // the equaliser's middle, up the end tower   // where you stand, a little way down the street
 
 // ---- the blade signs, alternating sides down the street
 struct Sign { float z; float side; float y0; float h; float3 c; float on; float seed; };
@@ -1144,9 +1146,9 @@ static Sign blade(int i, float t) {
     float h3 = hash21(float2(fi, 1.9));
     Sign s;
     s.side = (i % 2 == 0) ? -1.0 : 1.0;
-    s.z = 4.5 + fi * 1.5 + h1 * 0.5;
-    s.y0 = 3.0 + h2 * 2.5;
-    s.h = 2.6 + h3 * 3.6;
+    s.z = CAMZ + 2.6 + fi * 0.8 + h1 * 0.3;
+    s.y0 = 2.6 + h2 * 2.0;
+    s.h = 2.4 + h3 * 3.0;
     int pick = int(h1 * 3.0 + h2 * 2.0 + fi) % 4;
     s.c = pick == 0 ? MAGENTA : (pick == 1 ? CYAN : (pick == 2 ? VIOLET : GOLD));
     // steady mostly; now and then one stutters for a moment
@@ -1264,10 +1266,10 @@ static float3 wallAt(float3 h, float side, float fp, float t, float pulse, threa
     return col;
 }
 
-// ---- the equaliser on the end tower: x -5…5, y 4…11
+// ---- the equaliser on the end tower: x -5…5, EQY ± 3.5
 static float3 equaliser(float2 b, float fp, float t, float pulse, float music, constant Uniforms &u) {
     float3 col = float3(0.012, 0.006, 0.025);
-    float2 c = b - float2(0.0, 7.5);
+    float2 c = b - float2(0.0, EQY);
     // the double tube round it
     float fr = sdBox(c, float2(4.9, 3.4));
     col += CYAN * (hair(abs(fr), 0.035 + fp) * 1.2 + exp(-abs(fr) * 9.0) * 0.18) * pulse;
@@ -1275,7 +1277,7 @@ static float3 equaliser(float2 b, float fp, float t, float pulse, float music, c
     col += MAGENTA * (hair(abs(fr2), 0.025 + fp) * 0.9 + exp(-abs(fr2) * 12.0) * 0.12) * pulse;
     // 64 columns, the 32 bands mirrored about the middle, bass in the middle
     float x = (b.x + 4.5) / 9.0;
-    float y = (b.y - 4.5) / 6.0;
+    float y = (b.y - (EQY - 3.0)) / 6.0;
     if (x > 0.0 && x < 1.0 && y > -0.02 && y < 1.02) {
         float fc = x * 64.0;
         float ci = floor(fc);
@@ -1303,7 +1305,7 @@ static float3 equaliser(float2 b, float fp, float t, float pulse, float music, c
 
 // ---- the end tower's face
 static float3 towerAt(float3 h, float fp, float t, float pulse, float music, constant Uniforms &u, thread const Sign *signs) {
-    if (abs(h.x) < 5.3 && h.y > 3.9 && h.y < 11.1) {
+    if (abs(h.x) < 5.3 && abs(h.y - EQY) < 3.6) {
         return equaliser(h.xy, fp, t, pulse, music, u);
     }
     float3 col = float3(0.026, 0.012, 0.05);
@@ -1317,7 +1319,7 @@ static float3 towerAt(float3 h, float fp, float t, float pulse, float music, con
     float blinds = 0.75 + 0.25 * step(0.5, fract(wf.y * 6.0));
     col += float3(1.0, 0.62, 0.38) * pane * step(0.8, hw) * 0.16 * blinds * (0.6 + 0.4 * vnoise(wi * 3.0 + wf)) * step(3.4, h.y);
     // the arcade at street level
-    if (h.y < 3.0) col += mix(GOLD, MAGENTA, 0.5 + 0.5 * sin(h.x * 0.7)) * 0.22 * smoothstep(3.0, 0.5, h.y);
+    if (h.y < 2.2) col += mix(GOLD, MAGENTA, 0.5 + 0.5 * sin(h.x * 0.7)) * 0.22 * smoothstep(2.2, 0.4, h.y);
     col += spill(h, signs, pulse) * 0.06;
     col += mix(MAGENTA, VIOLET, 0.5) * hair(30.0 - h.y, 0.15 + fp) * 0.4;
     return col;
@@ -1396,13 +1398,13 @@ static float3 scene(float3 ro, float3 rd, float tMax, float pxa, float t, float 
     // the cables across the street, bulbs strung along them
     for (int k = 0; k < 3; k++) {
         float fk = float(k);
-        float zc = 5.5 + fk * 5.0;
+        float zc = CAMZ + 2.5 + fk * 3.3;
         float tc = (zc - ro.z) / rd.z;
         if (tc <= 0.0 || tc >= dist) continue;
         float3 h = ro + rd * tc;
         if (abs(h.x) > HALF) continue;
         float sx = h.x / HALF;
-        float cy = 8.0 + fk * 0.7 - 1.3 * (1.0 - sx * sx);
+        float cy = 7.4 + fk * 0.6 - 1.1 * (1.0 - sx * sx);
         float fc = tc * pxa;
         float dc = abs(h.y - cy);
         col = mix(col, float3(0.01, 0.005, 0.02), hair(dc, 0.02 + fc * 1.5) * 0.9);
@@ -1429,7 +1431,7 @@ static float3 scene(float3 ro, float3 rd, float tMax, float pxa, float t, float 
     if (rd.z > 0.0 && dist > END - 0.01) {
         float tt = (END - ro.z) / rd.z;
         float3 h = ro + rd * tt;
-        float dr = max(sdBox(h.xy - float2(0.0, 7.5), float2(5.0, 3.5)), 0.0);
+        float dr = max(sdBox(h.xy - float2(0.0, EQY), float2(5.0, 3.5)), 0.0);
         col += mix(VIOLET, MAGENTA, 0.5) * exp(-dr * 0.9) * 0.12 * pulse * mix(0.5, 1.0, music);
     }
     return col;
@@ -1450,8 +1452,8 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
     float pulse = 1.0 + 0.35 * bass * music;
 
     float focal = 1.7;
-    float3 ro = float3(0.0, 1.7, 0.0);
-    float3 rd = normalize(float3(p.x, p.y + 0.30, focal));
+    float3 ro = float3(0.0, 1.7, CAMZ);
+    float3 rd = normalize(float3(p.x, p.y + 0.22, focal));
     float pxa = px / focal;
 
     Sign signs[SIGNS];
