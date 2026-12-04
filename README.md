@@ -62,7 +62,7 @@ frame costs.
 |---|---|
 | `stark` | A workshop hologram: a light-grid floor, a gyroscope of rings round a hex core, data panels and signal tears. |
 | `arcane` | An astrolabe sigil: rune rings turning against each other round a heptagram, gyroscope hoops with moons riding them, a heart pulsing through the rings, ley lines carrying comets in. It follows the pointer, and with kshell it answers the menus: a bolt to each one and a circle of runes behind it. |
-| `neon` | A rain-soaked cyberpunk street: blade signs buzzing down both walls, strings of bulbs across it, a neon equaliser on the tower at its end (it plays kshell's music), the wet road mirroring it all. The old synthwave city is `neon-classic`. |
+| `neon` | A rain-soaked cyberpunk street: blade signs buzzing down both walls, strings of bulbs across it, a neon equaliser on the tower at its end (it plays kshell's music), the wet road mirroring it all. The old synthwave city is `neon-classic`. Variant: `neon-violet`. |
 | `eclipse` (also `solar-slate`) | Slates of glass hung in a sky over a dark planet round a crescent sun, washed gold as rings of sunlight roll out every ten seconds; Baily's beads, the diamond ring, corona streamers, falling stars. |
 | `eclipse-classic` | Totality: a black moon in a blazing turning corona, coronal mass ejections, the diamond ring, shadow bands round the horizon, planets trailing light. |
 | `abyss` | The deep sea: light shafts swaying down, caustics on the floor, glowing jellyfish drifting up, plankton and bubbles. |

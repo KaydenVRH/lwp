@@ -1128,6 +1128,7 @@ constant float3 CYAN    = float3(0.00, 0.94, 1.00);
 constant float3 GOLD    = float3(1.00, 0.82, 0.25);
 constant float3 VIOLET  = float3(0.56, 0.36, 1.00);
 constant float3 NIGHT   = float3(0.043, 0.016, 0.094);
+constant float3 SMOG    = float3(0.10, 0.03, 0.12);
 
 constant float HALF  = 5.5;   // half the street, wall to wall
 constant float WALLS = 20.0;  // where the walls stop: the cross street
@@ -1416,7 +1417,7 @@ static float3 scene(float3 ro, float3 rd, float tMax, float pxa, float t, float 
 
     // haze: the street's air, thickening with distance, lit by the signs
     float fog = 1.0 - exp(-min(dist, 60.0) * 0.035);
-    col = mix(col, float3(0.10, 0.03, 0.12), fog * 0.7);
+    col = mix(col, SMOG, fog * 0.7);
     // the signs' glow in the air between here and what the ray hit
     for (int i = 0; i < SIGNS; i++) {
         Sign s = signs[i];
@@ -1499,7 +1500,7 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
         float fres = 0.04 + 0.96 * pow(1.0 - abs(rd.y), 5.0);
         float wet = mix(0.85, 1.25, puddle) * mix(0.75, 1.0, fres);
         float fog = 1.0 - exp(-tf * 0.035);
-        col = mix(base + spill(h, signs, pulse) * 0.05, float3(0.10, 0.03, 0.12), fog * 0.7) + refl * wet;
+        col = mix(base + spill(h, signs, pulse) * 0.05, SMOG, fog * 0.7) + refl * wet;
         col += float3(0.6, 0.5, 0.8) * ring * 0.15;
     }
 
@@ -4146,12 +4147,41 @@ const TEMPEST_VARIANTS: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// Neon's colour variants: the same street under other signs. Each swaps two
+/// of the signs' tubes (the gold stays), the deep tube, the night, the sky's
+/// glow over the horizon and the smog.
+const NEON_PALETTE: &[&str] = &[
+    "constant float3 MAGENTA = float3(1.00, 0.18, 0.59);",
+    "constant float3 CYAN    = float3(0.00, 0.94, 1.00);",
+    "constant float3 VIOLET  = float3(0.56, 0.36, 1.00);",
+    "constant float3 NIGHT   = float3(0.043, 0.016, 0.094);",
+    "mix(float3(0.24, 0.06, 0.24), NIGHT,",
+    "constant float3 SMOG    = float3(0.10, 0.03, 0.12);",
+];
+
+const NEON_VARIANTS: &[(&str, &[&str])] = &[
+    // Violet: the signs in electric violet and orchid on a violet-black
+    // night, the sunset's yellow kept.
+    (
+        "neon-violet",
+        &[
+            "constant float3 MAGENTA = float3(0.66, 0.23, 1.00);",
+            "constant float3 CYAN    = float3(0.89, 0.47, 1.00);",
+            "constant float3 VIOLET  = float3(0.42, 0.36, 1.00);",
+            "constant float3 NIGHT   = float3(0.051, 0.012, 0.125);",
+            "mix(float3(0.17, 0.05, 0.28), NIGHT,",
+            "constant float3 SMOG    = float3(0.08, 0.03, 0.15);",
+        ],
+    ),
+];
+
 /// Each family of variants: the shader they're built from, the lines they
 /// swap, and the variants.
-const VARIANT_FAMILIES: [(&str, &[&str], &[(&str, &[&str])]); 3] = [
+const VARIANT_FAMILIES: [(&str, &[&str], &[(&str, &[&str])]); 4] = [
     ("arcane", ARCANE_PALETTE, ARCANE_VARIANTS),
     ("phosphor", PHOSPHOR_PALETTE, PHOSPHOR_VARIANTS),
     ("tempest", TEMPEST_PALETTE, TEMPEST_VARIANTS),
+    ("neon", NEON_PALETTE, NEON_VARIANTS),
 ];
 
 /// The variants' sources, built from their family's once and kept for the
