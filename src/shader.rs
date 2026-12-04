@@ -4017,6 +4017,99 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
 }
 "#,
     ),
+    (
+        "solitude",
+        r#"
+// Solitude — a slate dusk, all but still. A dark gradient of sky over
+// layered ridges going back into haze, and one faint ember glow low on the
+// horizon where the sun has gone. Nothing drifts: the glow breathes over
+// half a minute and the haze in the valleys moves no faster than the hour
+// hand, so it reads as a picture, not an animation.
+static float hash21(float2 p) {
+    p = fract(p * float2(234.34, 435.345));
+    p += dot(p, p + 34.23);
+    return fract(p.x * p.y);
+}
+static float vnoise(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 w = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash21(i), hash21(i + float2(1, 0)), w.x),
+               mix(hash21(i + float2(0, 1)), hash21(i + float2(1, 1)), w.x), w.y);
+}
+static float fbm(float2 p) {
+    float v = 0.0, a = 0.5;
+    for (int i = 0; i < 5; i++) { v += a * vnoise(p); p = p * 2.03 + 7.0; a *= 0.5; }
+    return v;
+}
+// A ridge line across the screen: soft rolling hills with a sharper crest
+// on top, its height at x.
+static float ridge(float x, float seed, float base, float rise) {
+    float h = fbm(float2(x * 0.9 + seed, seed * 3.1));
+    float crest = 1.0 - abs(vnoise(float2(x * 2.6 + seed * 1.7, seed)) * 2.0 - 1.0);
+    return base + (h - 0.5) * rise + crest * rise * 0.18;
+}
+
+fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]]) {
+    float2 res = u.resolution;
+    float aspect = res.x / max(res.y, 1.0);
+    float t = u.time;
+    float2 uv = in.uv;
+    float2 p = (uv - 0.5) * float2(aspect, 1.0) * 2.0;
+    float px = 2.0 / max(res.y, 1.0);
+
+    float3 night = float3(0.031, 0.039, 0.043);  // #080a0b
+    float3 slate = float3(0.063, 0.075, 0.082);  // #101315
+    float3 haze  = float3(0.204, 0.239, 0.255);  // #343d41
+    float3 mist  = float3(0.475, 0.506, 0.525);  // #798186
+    float3 ember = float3(0.871, 0.380, 0.271);  // #de6145
+    float3 gold  = float3(0.898, 0.655, 0.165);  // #e5a72a
+
+    float horizon = -0.30;
+    // where the sun went down, a little off centre
+    float2 sun = float2(aspect * 0.34, horizon - 0.04);
+    float breath = 0.92 + 0.08 * sin(t * 6.2831 / 31.0);
+
+    // ---- the sky: slate overhead, lighter toward the horizon, warmed
+    // only just above where the sun is
+    float above = max(p.y - horizon, 0.0);
+    float3 col = mix(mix(haze, mist, 0.25) * 0.62, night, pow(smoothstep(0.0, 1.5, above), 0.7));
+    float2 ds = (p - sun) * float2(0.45, 1.6);
+    float glow = exp(-length(ds) * 3.2) * breath;
+    col += ember * glow * 0.24 + gold * exp(-length(ds) * 9.0) * breath * 0.06;
+    // a thin band of high cloud catching the last of it
+    float band = exp(-pow((p.y - horizon - 0.38 - fbm(float2(p.x * 0.5, 3.0)) * 0.12) * 9.0, 2.0));
+    float wisps = smoothstep(0.45, 0.8, fbm(float2(p.x * 1.4 + t * 0.0015, p.y * 6.0)));
+    col = mix(col, haze * 0.6 + ember * glow * 0.6, band * wisps * 0.35);
+
+    // ---- the ridges, farthest first, each darker and sharper than the
+    // one behind it; the haze lies in the valleys between
+    for (int k = 0; k < 4; k++) {
+        float fk = float(k);
+        float base = horizon - 0.02 - fk * 0.15;
+        float h = ridge(p.x * (0.8 + fk * 0.3), 3.0 + fk * 5.7, base, 0.30 + fk * 0.10);
+        float into = h - p.y;
+        float inside = smoothstep(-px * 1.2, px * 1.2, into);
+        float depth = (fk + 1.0) / 4.0;
+        float3 rock = mix(mix(haze, mist, 0.35) * 0.48, night * 0.8, depth);
+        // the far ridges take the glow on their crests
+        float rim = exp(-max(into, 0.0) * 70.0) * (1.0 - depth) * 0.9;
+        rock += ember * glow * rim * 0.9;
+        // valley haze, settling into the hollow below each ridge
+        float vapour = smoothstep(0.18, 0.0, into) * (0.25 - 0.05 * fk)
+                     * (0.6 + 0.4 * fbm(float2(p.x * 1.2 + fk * 9.0 + t * 0.002, fk)));
+        rock = mix(rock, mix(haze, mist, 0.15) * 0.75, vapour * 0.35);
+        col = mix(col, rock, inside);
+    }
+
+    // ---- static grain against banding, a vignette into the night
+    col += (hash21(floor(uv * res)) - 0.5) * 0.006;
+    float2 vq = (uv - 0.5) * 2.0;
+    col *= 1.0 - 0.35 * dot(vq, vq) * 0.5;
+    return float4(max(col, 0.0), 1.0);
+}
+"#,
+    ),
 ];
 
 /// Arcane's colour variants: the same astrolabe, recoloured. Each swaps the
