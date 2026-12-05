@@ -4798,12 +4798,21 @@ pub fn run(source: &str, name: &str, _hide_icons: bool) -> Result<(), String> {
     }
 
     let mut cover = Cover::new(windows.len());
+    let displays: Vec<_> = screens.iter().map(|s| s.frame()).collect();
+    let mut displays_checked = Instant::now();
     let run_loop = NSRunLoop::currentRunLoop();
     while !SHOULD_QUIT.load(Ordering::SeqCst) {
         // Short turns: a cover request is waited on, and a stat is cheap.
         let limit = NSDate::dateWithTimeIntervalSinceNow(0.004);
         run_loop.runUntilDate(&limit);
         unsafe { cover.poll(mtm, &windows) };
+        if displays_checked.elapsed() >= std::time::Duration::from_secs(1) {
+            displays_checked = Instant::now();
+            let now: Vec<_> = NSScreen::screens(mtm).iter().map(|s| s.frame()).collect();
+            if now != displays {
+                restart_for_new_displays();
+            }
+        }
     }
     record_stop();
 
@@ -4815,6 +4824,20 @@ pub fn run(source: &str, name: &str, _hide_icons: bool) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The displays changed — one plugged in or out, or rearranged: start again
+/// in place (same process, same arguments), with a window per display as they
+/// are now. macOS moves the window of a display that has gone onto another
+/// one, where it stayed: a second wallpaper on that display, answering cover
+/// requests by the old display's position — so kshell's workspace switches
+/// lifted the wallpaper over the windows and couldn't put it back.
+fn restart_for_new_displays() -> ! {
+    use std::os::unix::process::CommandExt;
+    let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("lwp"));
+    let err = std::process::Command::new(exe).args(std::env::args().skip(1)).exec();
+    eprintln!("lwp: restarting for the new displays failed: {err}");
+    std::process::exit(1);
 }
 
 extern "C" fn sigterm_handler(_: i32, info: *mut libc::siginfo_t, _: *mut c_void) {
