@@ -73,6 +73,9 @@ frame costs.
 | `tempest` | An electric storm at twilight over the sea: cloud lit cell by cell with heat lightning, bolts on two clocks drawn toward the pointer, current crawling along the cloud base, a rose afterglow on the horizon, a lighthouse sweeping through the rain. Variants: `tempest-supercell`, `tempest-firestorm`, `tempest-aurora`. |
 | `obsidian` | A slab of knapped volcanic glass, face on: conchoidal flake scars rippled with rings, sharp ridges catching a slow wheeling light cold white, a lamp that follows the pointer, ember fissures breathing deep in the glass (and pulsing with the music), and a polish band sweeping across it now and then. |
 | `solitude` | A slate dusk, all but still: layered ridges going back into valley haze under a dark sky, one faint ember glow low on the horizon where the sun has gone. It breathes over half a minute and nothing else moves. |
+| `dusk` | The sky just after sunset: plum-indigo overhead easing into a peach horizon, a thin crescent moon, the first stars, ribbons of cloud catching the last light over soft hills. The clouds drift over minutes and the stars twinkle. |
+| `paper` | An ink-wash painting on cream paper: ranges of mountains in ink teal, darker at their wet edges, mist left bare between them, a rust sun soaked into the paper and three birds far off. Only the mist moves. |
+| `moss` | A wooded valley in the evening mist: ridges of pines going back into fog under a green-grey sky, a terracotta glow at the far end, mist drifting between the ridges. |
 | `plasma`, `aurora`, `rings` | Simpler studies. |
 
 ### Writing one
