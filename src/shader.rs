@@ -4930,6 +4930,22 @@ pub fn builtin_source(name: &str) -> Option<&'static str> {
     BUILTINS.iter().find(|(n, _)| *n == name).map(|(_, s)| *s).or_else(|| variant_source(name))
 }
 
+/// How often a built-in is drawn, when it asks for something other than the
+/// usual 30 frames a second. The near-still ones ask for fewer: each frame
+/// a wallpaper draws makes the window server composite the whole desktop
+/// again, re-blurring every translucent window over it, so a picture that
+/// hardly moves shouldn't be redrawn at full rate. `LWP_SHADER_FPS` still
+/// overrides it.
+pub fn builtin_fps(name: &str) -> Option<f64> {
+    match name {
+        // the stars twinkle, the water stirs, fireflies drift: 20 is plenty
+        "dusk" => Some(20.0),
+        // all but still
+        "solitude" | "paper" | "moss" => Some(15.0),
+        _ => None,
+    }
+}
+
 pub fn builtin_names() -> Vec<&'static str> {
     BUILTINS
         .iter()
@@ -5382,7 +5398,7 @@ impl PointerMap {
 }
 
 fn spawn_renderer(gpu: Arc<Gpu>, layer: LayerRef, size: [f64; 2], map: PointerMap, start: Instant,
-                  held: Arc<AtomicBool>) {
+                  held: Arc<AtomicBool>, default_fps: f64) {
     thread::spawn(move || {
         let layer = layer.get();
         let still = unsafe { still_texture(&gpu, size) };
@@ -5396,7 +5412,7 @@ fn spawn_renderer(gpu: Arc<Gpu>, layer: LayerRef, size: [f64; 2], map: PointerMa
             .ok()
             .and_then(|v| v.parse::<f64>().ok())
             .map(|v| v.clamp(5.0, 120.0))
-            .unwrap_or(30.0);
+            .unwrap_or(default_fps);
         let period = std::time::Duration::from_secs_f64(1.0 / fps);
         let mut next = Instant::now();
         // The pointer the shader sees eases after the real one, so a flick of
@@ -5494,7 +5510,8 @@ pub fn run(source: &str, name: &str, _hide_icons: bool) -> Result<(), String> {
             main_height,
             scale: [w.size[0] / w.frame.size.width, w.size[1] / w.frame.size.height],
         };
-        spawn_renderer(gpu.clone(), LayerRef(w.layer.0.clone()), w.size, map, start, w.held.clone());
+        spawn_renderer(gpu.clone(), LayerRef(w.layer.0.clone()), w.size, map, start, w.held.clone(),
+                       builtin_fps(name).unwrap_or(30.0));
     }
 
     let mut cover = Cover::new(windows.len());
