@@ -9,7 +9,7 @@
 //! display the pointer isn't on it lies off the frame.
 
 use std::ffi::c_void;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
@@ -304,6 +304,7 @@ impl Cover {
             if !rising && want.0 != level {
                 w.window.setLevel(want.0);
             }
+            w.held.store(want.0 != WINDOW_LEVEL, Ordering::SeqCst);
             self.shown[i] = want;
         }
         if changed {
@@ -344,7 +345,18 @@ struct Gpu {
     device: Retained<ProtocolObject<dyn MTLDevice>>,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    /// The shader's still pass, if it has one (`f_still`): everything in the
+    /// picture that hardly changes, drawn into a texture now and then
+    /// instead of every frame. `f_main` reads it as `texture(0)`.
+    still: Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
 }
+
+/// How often a shader's still pass is drawn again, for the slow drift of
+/// whatever it holds (clouds over minutes).
+const STILL_PERIOD: f64 = 4.0;
+
+/// The still pass's texture: half floats, so soft skies don't band.
+const STILL_FORMAT: MTLPixelFormat = MTLPixelFormat::RGBA16Float;
 
 // ---- built-ins ------------------------------------------------------------
 
@@ -4123,6 +4135,12 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
 // fireflies over the water. It moves like the evening does: the clouds drift
 // over minutes, the stars twinkle, the water stirs, the fireflies drift and
 // blink, and now and then a meteor falls.
+//
+// Most of it hardly changes, so it's drawn in two passes: `f_still` paints
+// the sky, the galaxy, the moon, the clouds and the land into a texture every
+// few seconds (its alpha is where stars can show through), and `f_main` adds
+// only what moves — the stars' twinkle, the meteor, the lake (which mirrors
+// the still picture), the reeds and the fireflies.
 static float hash21(float2 p) {
     p = fract(p * float2(234.34, 435.345));
     p += dot(p, p + 34.23);
@@ -4200,7 +4218,7 @@ static float starLayer(float2 p, float scale, float density, float t, float px, 
 
 // The sky alone: the afterglow, rays, the galaxy, stars, the moon, clouds and
 // (looking straight up, not in the lake) the odd meteor.
-static float3 sky(float2 p, thread const Sky &s, bool reflected) {
+static float3 sky(float2 p, thread const Sky &s, bool reflected, thread float &clear) {
     float h = p.y - WATER;
     float t = s.t;
     float3 col = NIGHT;
@@ -4229,6 +4247,53 @@ static float3 sky(float2 p, thread const Sky &s, bool reflected) {
         col += mix(LAV, ROSE, body) * milky * 0.09;
     }
 
+    // the moon: a thin crescent with the old moon dimly in its arms, a halo
+    float2 mp = p - s.moon;
+    float dm = length(mp);
+    float R = 0.075;
+    float disc = smoothstep(R + s.px, R - s.px, dm);
+    float bite = smoothstep(R * 0.97 + s.px, R * 0.97 - s.px, length(mp - float2(-0.03, 0.018)));
+    float crescent = disc * (1.0 - bite);
+    if (disc > 0.0) {
+        float earthshine = disc * bite * (0.8 + 0.2 * fbm3(mp * 50.0));
+        col = mix(col, mix(INDIGO, LAV, 0.3), earthshine * 0.28);
+    }
+    col = mix(col, MOON, crescent * 0.92);
+    clear *= 1.0 - disc * 0.9;
+    col += LAV * (exp(-dm * 9.0) * 0.13 + exp(-dm * 2.6) * 0.045);
+
+    // long ribbons of cloud, lit from below where the sun is, silvered near
+    // the moon
+    float nearMoon = exp(-dm * 2.5);
+    for (int k = 0; k < 3; k++) {
+        float fk = float(k);
+        float y0 = WATER + 0.3 + fk * 0.21;
+        if (abs(p.y - y0) > 0.1 + 2.5 / (9.0 - fk * 2.0)) continue;   // past where the ribbon can reach
+        float nn = fbm3(float2(p.x * (0.7 - fk * 0.12) + t * (0.004 + fk * 0.002) + fk * 13.0, fk * 4.0));
+        float rib = exp(-pow((p.y - y0 - (nn - 0.5) * 0.18) * (9.0 - fk * 2.0), 2.0));
+        if (rib < 0.003) continue;
+        float wisp = smoothstep(0.42, 0.75, fbm(float2(p.x * 2.2 + t * 0.006 + fk * 5.0, p.y * 9.0 + fk)));
+        float lit = exp(-length((p - s.sun) * float2(0.3, 1.0)) * 1.3);
+        float3 tone = mix(PLUM * 1.1, mix(ROSE, PEACH, lit), 0.35 + lit * 0.55);
+        tone = mix(tone, LAV * 0.9, nearMoon * 0.5);
+        col = mix(col, tone, rib * wisp * (0.55 - fk * 0.12));
+        clear *= 1.0 - rib * wisp * (0.55 - fk * 0.12);
+    }
+    return col;
+}
+
+// What moves in the sky, over the still picture: the stars' twinkle and the
+// odd meteor. Multiplied by the still pass's alpha, so land, moon and cloud
+// still hide them.
+static float3 skyLive(float2 p, thread const Sky &s, bool reflected) {
+    float h = p.y - WATER;
+    float t = s.t;
+    float dark = smoothstep(0.3, 0.95, h);
+    if (dark <= 0.0) return float3(0.0);
+    float2 n = normalize(float2(0.7, 1.0));
+    float across = dot(p - float2(0.1, 0.62), n);
+    float band = exp(-across * across * 9.0);
+    float3 col = float3(0.0);
     // the stars: a few bright, many dim, crowded in the band
     float3 tint = float3(1.0);
     float st = starLayer(p, 55.0, 0.035, t, s.px, tint);
@@ -4260,36 +4325,6 @@ static float3 sky(float2 p, thread const Sky &s, bool reflected) {
         }
     }
 
-    // the moon: a thin crescent with the old moon dimly in its arms, a halo
-    float2 mp = p - s.moon;
-    float dm = length(mp);
-    float R = 0.075;
-    float disc = smoothstep(R + s.px, R - s.px, dm);
-    float bite = smoothstep(R * 0.97 + s.px, R * 0.97 - s.px, length(mp - float2(-0.03, 0.018)));
-    float crescent = disc * (1.0 - bite);
-    if (disc > 0.0) {
-        float earthshine = disc * bite * (0.8 + 0.2 * fbm3(mp * 50.0));
-        col = mix(col, mix(INDIGO, LAV, 0.3), earthshine * 0.28);
-    }
-    col = mix(col, MOON, crescent * 0.92);
-    col += LAV * (exp(-dm * 9.0) * 0.13 + exp(-dm * 2.6) * 0.045);
-
-    // long ribbons of cloud, lit from below where the sun is, silvered near
-    // the moon
-    float nearMoon = exp(-dm * 2.5);
-    for (int k = 0; k < 3; k++) {
-        float fk = float(k);
-        float y0 = WATER + 0.3 + fk * 0.21;
-        if (abs(p.y - y0) > 0.1 + 2.5 / (9.0 - fk * 2.0)) continue;   // past where the ribbon can reach
-        float nn = fbm3(float2(p.x * (0.7 - fk * 0.12) + t * (0.004 + fk * 0.002) + fk * 13.0, fk * 4.0));
-        float rib = exp(-pow((p.y - y0 - (nn - 0.5) * 0.18) * (9.0 - fk * 2.0), 2.0));
-        if (rib < 0.003) continue;
-        float wisp = smoothstep(0.42, 0.75, fbm(float2(p.x * 2.2 + t * 0.006 + fk * 5.0, p.y * 9.0 + fk)));
-        float lit = exp(-length((p - s.sun) * float2(0.3, 1.0)) * 1.3);
-        float3 tone = mix(PLUM * 1.1, mix(ROSE, PEACH, lit), 0.35 + lit * 0.55);
-        tone = mix(tone, LAV * 0.9, nearMoon * 0.5);
-        col = mix(col, tone, rib * wisp * (0.55 - fk * 0.12));
-    }
     return col;
 }
 
@@ -4320,7 +4355,7 @@ static float pines(float2 p, float base, float px) {
 
 // The land over the sky: the far mountains in haze, the nearer range with a
 // few lit windows, and the pine-dark shore.
-static float3 land(float2 p, float3 col, thread const Sky &s, bool reflected) {
+static float3 land(float2 p, float3 col, thread const Sky &s, bool reflected, thread float &clear) {
     float px = s.px;
     float sunSide = exp(-abs(p.x - s.sun.x) * 1.1);
 
@@ -4331,6 +4366,7 @@ static float3 land(float2 p, float3 col, thread const Sky &s, bool reflected) {
     rock = mix(rock, mix(ROSE, PEACH, sunSide) * 0.72, smoothstep(0.14, 0.0, p.y - WATER) * 0.55);
     rock += PEACH * exp(-max(into, 0.0) * 110.0) * (0.25 + sunSide * 0.7) * 0.6;
     col = mix(col, rock, smoothstep(-px, px, into));
+    clear *= 1.0 - smoothstep(-px, px, into);
 
     float mid = midRange(p.x);
     into = mid - p.y;
@@ -4338,6 +4374,7 @@ static float3 land(float2 p, float3 col, thread const Sky &s, bool reflected) {
     range = mix(range, mix(PLUM, ROSE, 0.4) * 0.6, smoothstep(0.08, 0.0, p.y - WATER) * 0.5);
     range += ROSE * exp(-max(into, 0.0) * 160.0) * sunSide * 0.18;
     col = mix(col, range, smoothstep(-px, px, into));
+    clear *= 1.0 - smoothstep(-px, px, into);
 
     // windows on the nearer range
     float lw = 0.06;
@@ -4357,34 +4394,61 @@ static float3 land(float2 p, float3 col, thread const Sky &s, bool reflected) {
     float ground = smoothstep(-px, px, sh - p.y);
     float trees = (p.y > sh - 0.005 && p.y < sh + 0.075) ? pines(p, sh, px) : 0.0;
     col = mix(col, dark, max(ground, trees));
+    clear *= 1.0 - max(ground, trees);
     return col;
 }
 
-static float3 above(float2 p, thread const Sky &s, bool reflected) {
-    float3 col = sky(p, s, reflected);
+static float3 above(float2 p, thread const Sky &s, bool reflected, thread float &clear) {
+    float3 col = sky(p, s, reflected, clear);
     // nothing on land reaches higher than this
-    return p.y < WATER + 0.47 ? land(p, col, s, reflected) : col;
+    return p.y < WATER + 0.47 ? land(p, col, s, reflected, clear) : col;
 }
 
-fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]]) {
-    float2 res = u.resolution;
+static Sky skyFor(float2 res, float t) {
     float aspect = res.x / max(res.y, 1.0);
-    float t = u.time;
-    float2 uv = in.uv;
-    float2 p = (uv - 0.5) * float2(aspect, 1.0) * 2.0;
-    float px = 2.0 / max(res.y, 1.0);
-
-    // the scene's fixed points, kept where every helper can see them
     Sky s;
     s.aspect = aspect;
     s.t = t;
-    s.px = px;
+    s.px = 2.0 / max(res.y, 1.0);
     s.sun = float2(-aspect * 0.24, WATER + 0.04);
     s.moon = float2(aspect * 0.52, 0.55);
+    return s;
+}
+
+// The still pass: everything above the water that hardly moves, and in alpha
+// how much sky a star there could shine through.
+fragment float4 f_still(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]]) {
+    Sky s = skyFor(u.resolution, u.time);
+    float2 p = (in.uv - 0.5) * float2(s.aspect, 1.0) * 2.0;
+    if (p.y < WATER) return float4(0.0);
+    float clear = 1.0;
+    float3 col = above(p, s, false, clear);
+    return float4(col, clear);
+}
+
+// The still picture at `p` (sampled where the still pass drew it: textures
+// count rows from the top), with the moving sky added where it shows.
+static float3 seen(float2 p, thread const Sky &s, bool reflected, texture2d<float> still) {
+    constexpr sampler smp(filter::linear, address::clamp_to_edge);
+    float2 uv = p / (float2(s.aspect, 1.0) * 2.0) + 0.5;
+    float4 c = still.sample(smp, float2(uv.x, 1.0 - uv.y));
+    return c.rgb + skyLive(p, s, reflected) * c.a;
+}
+
+fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]],
+                       texture2d<float> still [[texture(0)]]) {
+    float2 res = u.resolution;
+    float t = u.time;
+    float2 uv = in.uv;
+    // the scene's fixed points, kept where every helper can see them
+    Sky s = skyFor(res, t);
+    float aspect = s.aspect;
+    float px = s.px;
+    float2 p = (uv - 0.5) * float2(aspect, 1.0) * 2.0;
 
     float3 col;
     if (p.y >= WATER) {
-        col = above(p, s, false);
+        col = seen(p, s, false, still);
     } else {
         // ---- the lake: the scene above mirrored, broken by ripples that
         // crowd together toward the far shore
@@ -4393,7 +4457,7 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
         float ripple = fbm3(float2(p.x * 2.5 / (depth + 0.08), rows * 2.2 - t * 0.3)) - 0.5;
         float2 q = float2(p.x + ripple * 0.05 * (depth + 0.03), WATER + depth + ripple * 0.025 * depth);
         float near = exp(-depth * 2.6);
-        col = above(q, s, true) * mix(0.42, 0.78, near) + INDIGO * 0.12;
+        col = seen(q, s, true, still) * mix(0.42, 0.78, near) + INDIGO * 0.12;
 
         // the afterglow laid on the water under where the sun went
         float streak = 0.6 + 0.8 * smoothstep(0.35, 0.8, vnoise(float2(p.x * 6.0, rows * 6.0 - t * 0.4)));
@@ -4908,19 +4972,72 @@ fn build_gpu(source: &str) -> Result<Gpu, String> {
             .newRenderPipelineStateWithDescriptor_error(&desc)
             .map_err(|e| format!("pipeline build failed:\n{}", e.localizedDescription()))?;
 
+        let still = match library.newFunctionWithName(&NSString::from_str("f_still")) {
+            Some(sfn) => {
+                let desc = MTLRenderPipelineDescriptor::new();
+                desc.setVertexFunction(Some(&vfn));
+                desc.setFragmentFunction(Some(&sfn));
+                desc.colorAttachments().objectAtIndexedSubscript(0).setPixelFormat(STILL_FORMAT);
+                Some(
+                    device
+                        .newRenderPipelineStateWithDescriptor_error(&desc)
+                        .map_err(|e| format!("still pipeline build failed:\n{}", e.localizedDescription()))?,
+                )
+            }
+            None => None,
+        };
+
         Ok(Gpu {
             device,
             queue,
             pipeline,
+            still,
         })
     }
 }
 
+/// A texture for a shader's still pass, `size` pixels; `None` when the
+/// shader has none.
+unsafe fn still_texture(gpu: &Gpu, size: [f64; 2]) -> Option<Retained<ProtocolObject<dyn MTLTexture>>> {
+    gpu.still.as_ref()?;
+    let desc = objc2_metal::MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
+        STILL_FORMAT,
+        size[0].max(1.0) as usize,
+        size[1].max(1.0) as usize,
+        false,
+    );
+    desc.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
+    desc.setStorageMode(MTLStorageMode::Private);
+    gpu.device.newTextureWithDescriptor(&desc)
+}
+
+/// Draw one frame into `texture`. With a still texture, `f_main` reads it as
+/// `texture(0)`; `redraw_still` draws the still pass into it first, in the
+/// same command buffer.
 unsafe fn encode_frame(
     gpu: &Gpu,
     texture: &ProtocolObject<dyn MTLTexture>,
     uniforms: &Uniforms,
+    still: Option<&ProtocolObject<dyn MTLTexture>>,
+    redraw_still: bool,
 ) -> Result<Retained<ProtocolObject<dyn objc2_metal::MTLCommandBuffer>>, String> {
+    let cb = gpu.queue.commandBuffer().ok_or("no command buffer")?;
+    if let (Some(still), Some(pipeline), true) = (still, gpu.still.as_ref(), redraw_still) {
+        let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+        let a0 = pass.colorAttachments().objectAtIndexedSubscript(0);
+        a0.setTexture(Some(still));
+        a0.setLoadAction(MTLLoadAction::DontCare);
+        a0.setStoreAction(MTLStoreAction::Store);
+        let enc = cb.renderCommandEncoderWithDescriptor(&pass).ok_or("no render encoder")?;
+        enc.setRenderPipelineState(pipeline);
+        enc.setFragmentBytes_length_atIndex(
+            std::ptr::NonNull::new_unchecked(uniforms as *const Uniforms as *mut c_void),
+            std::mem::size_of::<Uniforms>(),
+            0,
+        );
+        enc.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+        enc.endEncoding();
+    }
     let pass = MTLRenderPassDescriptor::renderPassDescriptor();
     {
         let attachments = pass.colorAttachments();
@@ -4936,7 +5053,6 @@ unsafe fn encode_frame(
         });
     }
 
-    let cb = gpu.queue.commandBuffer().ok_or("no command buffer")?;
     let enc = cb
         .renderCommandEncoderWithDescriptor(&pass)
         .ok_or("no render encoder")?;
@@ -4946,6 +5062,9 @@ unsafe fn encode_frame(
         std::mem::size_of::<Uniforms>(),
         0,
     );
+    if let Some(still) = still {
+        enc.setFragmentTexture_atIndex(Some(still), 0);
+    }
     enc.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
     enc.endEncoding();
     Ok(cb)
@@ -4978,12 +5097,14 @@ pub fn bench(source: &str, width: u32, height: u32, frames: u32) -> Result<(f64,
             .device
             .newTextureWithDescriptor(&desc)
             .ok_or("could not allocate the bench texture")?;
+        let still = still_texture(&gpu, [width as f64, height as f64]);
         let (mut total, mut worst) = (0.0f64, 0.0f64);
-        // one frame first, to warm the pipeline up
+        // one frame first, to warm the pipeline up (and draw the still pass,
+        // which the wallpaper only redraws every few seconds)
         for i in 0..=frames {
             let uniforms = Uniforms::new([width as f32, height as f32], 5.0 + i as f32 / 30.0, i as f32,
                                          [width as f32 * 0.5, height as f32 * 0.5]);
-            let cb = encode_frame(&gpu, &texture, &uniforms)?;
+            let cb = encode_frame(&gpu, &texture, &uniforms, still.as_deref(), i == 0)?;
             cb.commit();
             cb.waitUntilCompleted();
             if i == 0 {
@@ -5039,7 +5160,8 @@ pub fn check_with_pixels(
                 uniforms.spectrum[k] = v.clamp(0.0, 1.0);
             }
         }
-        let cb = encode_frame(&gpu, &texture, &uniforms)?;
+        let still = still_texture(&gpu, [width as f64, height as f64]);
+        let cb = encode_frame(&gpu, &texture, &uniforms, still.as_deref(), true)?;
         cb.commit();
         cb.waitUntilCompleted();
 
@@ -5146,6 +5268,10 @@ struct ScreenWindow {
     size: [f64; 2],
     /// Where the display sits, in points from the bottom left of the main one.
     frame: NSRect,
+    /// Raised over the windows for another program (`Cover`): the picture
+    /// holds still until it comes down, so the GPU is free for whatever is
+    /// animating over it — kshell sliding windows through a workspace switch.
+    held: Arc<AtomicBool>,
 }
 
 unsafe fn create_window(mtm: MainThreadMarker, frame: NSRect, gpu: &Gpu) -> ScreenWindow {
@@ -5205,6 +5331,7 @@ unsafe fn create_window(mtm: MainThreadMarker, frame: NSRect, gpu: &Gpu) -> Scre
         layer: LayerRef(layer),
         size: [drawable.width, drawable.height],
         frame,
+        held: Arc::new(AtomicBool::new(false)),
     }
 }
 
@@ -5254,9 +5381,12 @@ impl PointerMap {
     }
 }
 
-fn spawn_renderer(gpu: Arc<Gpu>, layer: LayerRef, size: [f64; 2], map: PointerMap, start: Instant) {
+fn spawn_renderer(gpu: Arc<Gpu>, layer: LayerRef, size: [f64; 2], map: PointerMap, start: Instant,
+                  held: Arc<AtomicBool>) {
     thread::spawn(move || {
         let layer = layer.get();
+        let still = unsafe { still_texture(&gpu, size) };
+        let mut still_at: Option<Instant> = None;
         let mut pull = Pull::new();
         let mut frame: u32 = 0;
         let res = [size[0] as f32, size[1] as f32];
@@ -5279,6 +5409,10 @@ fn spawn_renderer(gpu: Arc<Gpu>, layer: LayerRef, size: [f64; 2], map: PointerMa
                 thread::sleep(next - now);
             }
             next = (next + period).max(Instant::now());
+            // raised for a moment over the windows: keep the last frame
+            if held.load(Ordering::SeqCst) {
+                continue;
+            }
             unsafe {
                 let Some(drawable) = layer.nextDrawable() else {
                     thread::sleep(std::time::Duration::from_millis(8));
@@ -5300,7 +5434,12 @@ fn spawn_renderer(gpu: Arc<Gpu>, layer: LayerRef, size: [f64; 2], map: PointerMa
                 uniforms.pull_show = show;
                 uniforms.pull_size = [w, h];
                 uniforms.spectrum = read_spectrum();
-                match encode_frame(&gpu, &texture, &uniforms) {
+                let redraw = still.is_some()
+                    && still_at.is_none_or(|at| at.elapsed().as_secs_f64() >= STILL_PERIOD);
+                if redraw {
+                    still_at = Some(Instant::now());
+                }
+                match encode_frame(&gpu, &texture, &uniforms, still.as_deref(), redraw) {
                     Ok(cb) => {
                         let _: () = msg_send![&*cb, presentDrawable: &*drawable];
                         cb.commit();
@@ -5355,7 +5494,7 @@ pub fn run(source: &str, name: &str, _hide_icons: bool) -> Result<(), String> {
             main_height,
             scale: [w.size[0] / w.frame.size.width, w.size[1] / w.frame.size.height],
         };
-        spawn_renderer(gpu.clone(), LayerRef(w.layer.0.clone()), w.size, map, start);
+        spawn_renderer(gpu.clone(), LayerRef(w.layer.0.clone()), w.size, map, start, w.held.clone());
     }
 
     let mut cover = Cover::new(windows.len());
