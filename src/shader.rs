@@ -5498,8 +5498,12 @@ pub fn run(source: &str, name: &str, _hide_icons: bool) -> Result<(), String> {
     let _ = std::fs::create_dir_all("/tmp/lwp");
     let _ = std::fs::remove_file(PULL_FILE);
     let _ = std::fs::remove_file(COVER_FILE);
-    // `cover`: this wallpaper answers cover requests.
-    let _ = std::fs::write(CLOCK_FILE, format!("{epoch:.4} {name} {} cover\n", std::process::id()));
+    // `cover`: this wallpaper answers cover requests; `fps=N`: how often it
+    // draws (a program covering the desktop with a still of it for a moment
+    // can tell whether anyone would see it stop).
+    let fps = std::env::var("LWP_SHADER_FPS").ok().and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or_else(|| builtin_fps(name).unwrap_or(30.0));
+    let _ = std::fs::write(CLOCK_FILE, format!("{epoch:.4} {name} {} cover fps={fps:.0}\n", std::process::id()));
 
     // The first screen is the main display, whose top edge Core Graphics
     // measures from.
