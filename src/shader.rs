@@ -2280,17 +2280,23 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
     float2 p = (uv - 0.5) * float2(aspect, 1.0) * 2.0;
     float px = 2.0 / max(res.y, 1.0);
 
+//~palette
     float3 gold   = float3(0.91, 0.77, 0.42);
     float3 ember  = float3(1.00, 0.62, 0.37);
     float3 silver = float3(0.78, 0.83, 0.96);
     float3 white  = float3(1.00, 0.97, 0.90);
+//~/palette
 
     // the sun, low on the right, and the moon across it
+//~sun-place
     float2 S = float2(aspect * 0.46, -0.30);
     float R = 0.14;
+//~/sun-place
     float2 sp = p - S;
     float ds = length(sp);
+//~moon-place
     float2 M = S + float2(-0.055 + 0.02 * sin(t * 0.05), 0.045);
+//~/moon-place
     // the crescent's tips, where the moon's edge crosses the sun's: the thin
     // places, where the beads and the diamond ring show
     float2 T1, T2;
@@ -2315,6 +2321,7 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
     float flash = exp(-pow((wave - 0.025) / 0.018, 2.0));
     float beads = exp(-pow((wave - 0.008) / 0.01, 2.0)) + exp(-pow((wave - 0.998) / 0.01, 2.0));
 
+//~sky
     // ---- the sky: midnight overhead, warming toward the sun and the horizon
     float3 col = mix(float3(0.030, 0.036, 0.070), float3(0.010, 0.014, 0.034), smoothstep(-1.0, 1.0, p.y));
     col += ember * 0.10 * exp(-ds * 1.1);
@@ -2361,6 +2368,8 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
     col += gold * (exp(-pow((ds - front) / 0.006, 2.0)) * 0.1 + exp(-pow((ds - front) / 0.06, 2.0)) * 0.025)
            * fade * smoothstep(R, R * 1.6, ds);
 
+//~/sky
+//~planet
     // ---- the planet: a dark curve along the foot of the sky, its air lit
     // gold where the sun is low over it
     {
@@ -2386,6 +2395,8 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
         }
     }
 
+//~/planet
+//~sun
     // ---- the sun: a crescent, a moon sliding across it
     {
         float dm = length(p - M) - R * 0.97;
@@ -2430,6 +2441,7 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
             col += gold * exp(-length(dd) * 6.0) * flash * 0.3;
         }
     }
+//~/sun
     // ---- the music: a ring of bars round the sun, rising with whatever
     // kshell is playing — bass at the top, the treble round both sides to the
     // bottom — gold, white-hot at the tips, with a soft bloom
@@ -2576,6 +2588,7 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
         col = mix(col, before, pulled);
     }
 
+//~dust
     // ---- gold dust drifting up
     {
         float2 g = float2(p.x * 9.0, p.y * 9.0 - t * 0.25);
@@ -2589,8 +2602,244 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
         }
     }
 
+//~/dust
     // haze, grain, vignette
     col += ember * 0.02 * vnoise(p * 2.5 + float2(t * 0.02, 0.0));
+    col += (fract(sin(dot(floor(uv * res) + fract(t * 3.0) * 97.0, float2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.01;
+    float2 vq = (in.uv - 0.5) * 2.0;
+    col *= 1.0 - 0.4 * dot(vq, vq) * 0.5;
+    return float4(max(col, 0.0), 1.0);
+}
+"#,
+    ),
+    (
+        "eclipse-corona",
+        r#"
+// Eclipse: Corona — totality, close up and nothing in the way. A black moon
+// fills the middle of the sky, the sun's corona blazing out round it in long
+// streamers that slowly turn and flutter, polar plumes fanning from top and
+// bottom, rose-red prominences looping off the limb and a thin pink
+// chromosphere hugging it. Every 10 s Baily's beads string the edge and the
+// diamond ring breaks out, a ring of light rolling out across the sky. Two
+// bright planets stand near the sun, the stars are out, and all round the
+// horizon the planet's air glows like a sunset on every side. The music
+// rings the sun in bars of gold. No slates: kshell's menus open the Eclipse
+// way of old, waxing from behind a sliding moon.
+static float hash21(float2 p) {
+    p = fract(p * float2(234.34, 435.345));
+    p += dot(p, p + 34.23);
+    return fract(p.x * p.y);
+}
+static float vnoise(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 w = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash21(i), hash21(i + float2(1, 0)), w.x),
+               mix(hash21(i + float2(0, 1)), hash21(i + float2(1, 1)), w.x), w.y);
+}
+static float sdSeg(float2 p, float2 a, float2 b) {
+    float2 pa = p - a, ba = b - a;
+    float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    return length(pa - ba * h);
+}
+
+fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]]) {
+    float2 res = u.resolution;
+    float aspect = res.x / max(res.y, 1.0);
+    float t = u.time;
+    float2 uv = in.uv;
+    float2 p = (uv - 0.5) * float2(aspect, 1.0) * 2.0;
+    float px = 2.0 / max(res.y, 1.0);
+
+    float3 gold   = float3(0.91, 0.77, 0.42);
+    float3 ember  = float3(1.00, 0.62, 0.37);
+    float3 silver = float3(0.78, 0.83, 0.96);
+    float3 white  = float3(1.00, 0.97, 0.90);
+    float3 rose   = float3(1.00, 0.36, 0.46);
+
+    float2 S = float2(aspect * 0.1, 0.12);
+    float R = 0.24;
+    float2 sp = p - S;
+    float ds = length(sp);
+    float a = atan2(sp.y, sp.x);
+    // the moon a hair off centre, drifting, so the beads and the diamond
+    // break out on one side
+    float2 M = S + float2(0.006 * sin(t * 0.05), -0.004);
+    float dm = length(p - M) - R * 1.005;
+    float2 D = S + normalize(S - M + float2(1e-4, 1e-4)) * R;
+
+    float wave = fract(t / 10.0);
+    float front = wave * 5.2;
+    float fade = 1.0 - smoothstep(0.6, 1.0, wave);
+    float flash = exp(-pow((wave - 0.025) / 0.018, 2.0));
+    float beads = exp(-pow((wave - 0.008) / 0.01, 2.0)) + exp(-pow((wave - 0.998) / 0.01, 2.0));
+
+    // ---- the sky at totality: midnight blue overhead, the corona's light
+    // spread through it, stars out
+    float3 col = mix(float3(0.018, 0.024, 0.056), float3(0.006, 0.009, 0.026), smoothstep(-1.0, 1.0, p.y));
+    col += silver * 0.05 * exp(-ds * 1.2);
+    col += gold * 0.04 * flash * exp(-ds * 0.8);
+    {
+        float2 g = p * 75.0;
+        float2 id = floor(g);
+        float h = hash21(id);
+        if (h > 0.982) {
+            float2 c = id + 0.5 + (float2(hash21(id + 3.1), hash21(id + 7.7)) - 0.5) * 0.7;
+            float tw = 0.6 + 0.4 * sin(t * (0.6 + h * 2.0) + h * 40.0);
+            col += silver * exp(-length(g - c) * 3.5) * 0.5 * tw * smoothstep(0.6, 1.4, ds);
+        }
+    }
+    // two bright planets near the sun
+    for (int k = 0; k < 2; k++) {
+        float2 at = S + (k == 0 ? float2(-0.62, 0.28) : float2(0.55, -0.42));
+        float dp = length(p - at);
+        float3 tint = k == 0 ? white : mix(gold, white, 0.5);
+        col += tint * (exp(-dp / (px * 2.2)) * 1.2 + exp(-dp * 40.0) * 0.12);
+    }
+    // a star falling, every 7 s or so
+    {
+        float k = floor(t / 7.0);
+        float tt = t - k * 7.0;
+        if (tt < 0.9) {
+            float2 a0 = float2((hash21(float2(k, 1.0)) * 1.6 - 0.8) * aspect, 0.95 - hash21(float2(k, 2.0)) * 0.25);
+            float2 dir = normalize(float2(hash21(float2(k, 3.0)) > 0.5 ? 1.0 : -1.0, -0.38));
+            float2 head = a0 + dir * tt * 1.4;
+            float along = clamp(dot(p - head, -dir) / 0.3, 0.0, 1.0);
+            float dseg = sdSeg(p, head, head - dir * 0.3);
+            float life = smoothstep(0.0, 0.1, tt) * smoothstep(0.9, 0.6, tt);
+            col += mix(white, silver, along) * exp(-dseg * 700.0) * (1.0 - along) * life * 0.9 * smoothstep(R * 1.5, R * 3.0, ds);
+        }
+    }
+    // the ring of light rolling out, and the shadow bands behind it
+    col += gold * (exp(-pow((ds - front) / 0.008, 2.0)) * 0.12 + exp(-pow((ds - front) / 0.08, 2.0)) * 0.03)
+           * fade * smoothstep(R, R * 1.6, ds);
+
+    // ---- the corona: streamers out to three radii, turning and fluttering,
+    // plumes fanning from the poles
+    if (ds > R * 0.98) {
+        float rr = ds / R;
+        float turn = t * 0.006;
+        float streamers = vnoise(float2((a + turn) * 6.0, 0.5)) * 0.55 + vnoise(float2((a + turn) * 13.0, rr * 0.6 - t * 0.05)) * 0.3
+                        + vnoise(float2((a - turn) * 31.0, rr * 2.0 - t * 0.12)) * 0.15;
+        float reach = 0.8 + 2.6 * pow(streamers, 2.0);
+        float out = (rr - 1.0) / reach;
+        float body = exp(-out * 3.2) * smoothstep(0.25, 0.75, streamers);
+        float inner = exp(-(rr - 1.0) * 7.0);
+        // the plumes: fine straight rays at the top and bottom
+        float pole = pow(abs(sin(a)), 6.0);
+        float plume = pole * pow(vnoise(float2(a * 70.0, 0.3)), 2.0) * exp(-(rr - 1.0) * 2.2);
+        float3 cor = mix(white, gold, smoothstep(0.0, 0.8, out));
+        col += cor * (body * 0.55 + inner * 0.55 + plume * 0.35);
+        col += ember * exp(-(rr - 1.0) * 1.2) * 0.08;
+        // the prominences: rose loops standing off the limb
+        for (int k = 0; k < 5; k++) {
+            float fk = float(k);
+            float pa = hash21(float2(fk, 3.0)) * 6.2831853;
+            float span = 0.06 + 0.08 * hash21(float2(fk, 5.0));
+            float da = abs(fract((a - pa) / 6.2831853 + 0.5) - 0.5) * 6.2831853;
+            if (da > span * 1.4) continue;
+            float hgt = R * (0.08 + 0.12 * hash21(float2(fk, 9.0))) * (0.85 + 0.15 * sin(t * 0.3 + fk));
+            float arc = hgt * sqrt(max(1.0 - pow(da / span, 2.0), 0.0));
+            float d = abs((ds - R) - arc);
+            float loop = exp(-d / (px * 2.5)) * step(da, span) + exp(-max(ds - R, 0.0) / (px * 6.0)) * exp(-da / span * 2.0) * 0.4;
+            col += rose * loop * (0.6 + 0.4 * vnoise(float2(a * 50.0, t * 0.5)));
+        }
+        // the chromosphere: a thin pink ring right on the limb
+        col += rose * exp(-abs(ds - R) / (px * 2.0)) * 0.7;
+    }
+
+    // ---- the moon: black, its earthshine faint, a silver hairline
+    {
+        float disc = smoothstep(px * 1.5, -px * 1.5, dm);
+        float2 mp = (p - M) / R;
+        float shine = vnoise(mp * 4.0 + 2.0) * 0.5 + vnoise(mp * 9.0) * 0.5;
+        col = mix(col, float3(0.012, 0.016, 0.03) + silver * 0.02 * shine, disc);
+        col += silver * 0.18 * smoothstep(px * 2.0, 0.0, abs(dm));
+    }
+    // Baily's beads, and the diamond ring breaking out
+    if (beads > 0.01) {
+        float da0 = atan2(D.y - S.y, D.x - S.x);
+        for (int i = 0; i < 9; i++) {
+            float fi = float(i);
+            float aa = da0 + (fi - 4.0) * 0.085;
+            float2 bp = S + float2(cos(aa), sin(aa)) * R * 1.003;
+            float flick = 0.6 + 0.4 * sin(t * 40.0 + fi * 2.3);
+            col += white * exp(-length(p - bp) * 280.0) * beads * 1.5 * flick;
+        }
+    }
+    if (flash > 0.01) {
+        float2 dd = p - D;
+        col += white * exp(-length(dd) * 35.0) * flash * 2.2;
+        col += mix(white, gold, 0.4) * exp(-abs(dd.y) * 200.0) * exp(-abs(dd.x) * 1.4) * flash * 0.9;
+        col += white * exp(-abs(dd.x) * 240.0) * exp(-abs(dd.y) * 7.0) * flash * 0.5;
+        col += gold * exp(-length(dd) * 5.0) * flash * 0.35;
+    }
+
+    // ---- the music: a ring of bars round the corona
+    {
+        float s = fract((a - 1.5707963) / 6.2831853);
+        float seg = floor(s * 64.0);
+        int k = int(seg < 32.0 ? seg : 63.0 - seg);
+        float v = u.spectrum[k / 4][k % 4];
+        float r0 = R * 1.55;
+        if (v > 0.003 && ds > r0 * 0.95 && ds < R * 4.0) {
+            float len = R * (0.05 + 1.4 * v);
+            float centre = (seg + 0.5) / 64.0 * 6.2831853 + 1.5707963;
+            float across = abs(sin(a - centre)) * ds;
+            float hw = 3.14159265 / 64.0 * r0 * 0.32;
+            float along = ds - r0;
+            float body = smoothstep(px * 1.2, -px * 1.2, across - hw)
+                       * smoothstep(-px * 1.5, px * 1.5, along) * smoothstep(px * 1.5, -px * 1.5, along - len);
+            float tip = exp(-abs(along - len) * 160.0) * step(across, hw * 1.3);
+            col += mix(gold, white, smoothstep(0.4, 1.0, along / max(len, 1e-3)) * v) * body * (0.12 + 0.4 * v);
+            col += white * tip * v * 1.1;
+        }
+    }
+
+    // ---- the planet: dark, its air glowing like a sunset all round the
+    // horizon (the shadow ends there), cities on the night side
+    {
+        float Rp = 6.0;
+        float2 C = float2(-aspect * 0.05, -0.95 - Rp);
+        float dpl = length(p - C) - Rp;
+        float ground = smoothstep(px * 1.5, -px * 1.5, dpl);
+        col = mix(col, float3(0.008, 0.009, 0.02), ground);
+        col += mix(ember, gold, 0.4) * exp(-max(dpl, 0.0) * 14.0) * 0.35 * (1.0 - ground);
+        col += rose * exp(-max(dpl, 0.0) * 40.0) * 0.12 * (1.0 - ground);
+        col += white * exp(-abs(dpl) * 500.0) * 0.4;
+        if (ground > 0.5) {
+            float2 g = p * 90.0;
+            float2 id = floor(g);
+            float h = hash21(id + 51.0);
+            if (h > 0.965 && dpl > -0.16) {
+                float2 c = id + 0.5;
+                col += ember * exp(-length(g - c) * 4.0) * 0.45 * (0.6 + 0.4 * sin(t * 0.7 + h * 30.0));
+            }
+        }
+    }
+
+    // lens-flare ghosts, strung from the sun through the middle of the screen
+    for (int g = 0; g < 5; g++) {
+        float fg = float(g);
+        float2 at = S * (0.55 - fg * 0.42) + float2(0.0, -0.3 - fg * 0.12);
+        float rg = 0.025 + 0.03 * fract(fg * 0.618 + 0.2);
+        float dg = length(p - at) - rg;
+        float3 tint = g % 2 == 0 ? gold : float3(0.55, 0.7, 1.0);
+        float gain = 0.04 + 0.25 * flash;
+        col += tint * (smoothstep(px * 3.0, 0.0, dg) * 0.6 + exp(-abs(dg) * 90.0) * 0.4) * gain;
+    }
+    // gold dust drifting up
+    {
+        float2 g = float2(p.x * 9.0, p.y * 9.0 - t * 0.25);
+        float2 id = floor(g);
+        float h = hash21(id + 31.0);
+        if (h > 0.92) {
+            float2 c = id + 0.5 + (float2(hash21(id + 1.3), hash21(id + 2.9)) - 0.5) * 0.7;
+            c.x += 0.2 * sin(t * 0.4 + h * 30.0);
+            float tw = 0.5 + 0.5 * sin(t * 1.3 + h * 50.0);
+            col += gold * exp(-length(g - c) * 14.0) * 0.3 * tw * (0.3 + exp(-ds * 0.7));
+        }
+    }
     col += (fract(sin(dot(floor(uv * res) + fract(t * 3.0) * 97.0, float2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.01;
     float2 vq = (in.uv - 0.5) * 2.0;
     col *= 1.0 - 0.4 * dot(vq, vq) * 0.5;
@@ -5416,6 +5665,482 @@ const VARIANT_FAMILIES: [(&str, &[&str], &[(&str, &[&str])]); 4] = [
 
 /// The variants' sources, built from their family's once and kept for the
 /// life of the process.
+/// Eclipse's other skies. Each is the `eclipse` shader with some of its
+/// marked sections (`//~tag` … `//~/tag`) swapped for its own — its palette,
+/// where its sun and moon stand, its sky, planet, sun and dust — while the
+/// slates are left exactly as they are, so kshell's arithmetic for where each
+/// slate is (and the menus pulled out of them) holds for all of them.
+const ECLIPSE_VARIANTS: &[(&str, &[(&str, &str)])] = &[
+    // Blood Moon: a lunar eclipse — the moon copper-red in the planet's shadow, a sliver of light on its limb, the galaxy blazing across a sky gone dark, the slates washed copper.
+    (
+        "eclipse-bloodmoon",
+        &[
+            ("palette", r#"    // Blood Moon: copper and crimson, a rose silver for the moonlight
+    float3 gold   = float3(0.93, 0.47, 0.30);
+    float3 ember  = float3(0.86, 0.20, 0.26);
+    float3 silver = float3(0.93, 0.78, 0.80);
+    float3 white  = float3(1.00, 0.93, 0.90);
+"#),
+            ("sun-place", r#"    // the moon, high on the right, deep in the planet's shadow
+    float2 S = float2(aspect * 0.42, 0.24);
+    float R = 0.13;
+"#),
+            ("moon-place", r#"    // the shadow's edge, just slipping off one limb
+    float2 M = S + float2(-0.03 + 0.012 * sin(t * 0.05), 0.016);
+"#),
+            ("sky", r#"    // ---- the sky: darker than any night, the eclipse having put the moon
+    // out — so the galaxy blazes across it and the stars come out thick
+    float3 col = mix(float3(0.026, 0.014, 0.024), float3(0.008, 0.006, 0.014), smoothstep(-1.0, 1.0, p.y));
+    col += ember * 0.07 * exp(-ds * 1.3);
+    col += ember * 0.05 * smoothstep(0.1, -1.0, p.y);
+    {
+        // the galaxy: a band of dusty light, its dark lanes, its glowing core
+        float2 n = normalize(float2(0.9, 1.0));
+        float across = dot(p - float2(-0.3, 0.1), n);
+        float band = exp(-across * across * 6.0);
+        float body = vnoise(p * 2.2 + 5.0) * 0.6 + vnoise(p * 5.3 + 1.0) * 0.4;
+        float lanes = smoothstep(0.55, 0.75, vnoise(p * 4.1 + float2(2.0, 9.0)) * 0.7 + vnoise(p * 9.0) * 0.3);
+        float3 dusty = mix(float3(0.55, 0.42, 0.50), gold * 0.8, body);
+        col += dusty * band * (0.25 + body) * (1.0 - 0.7 * lanes) * 0.16;
+        col += gold * exp(-length((p - float2(-0.75, -0.25)) * float2(1.0, 1.6)) * 2.5) * band * 0.18;
+        // stars, thick near the band
+        for (int k = 0; k < 2; k++) {
+            float sc = k == 0 ? 60.0 : 130.0;
+            float2 g = p * sc + float(k) * 17.0;
+            float2 id = floor(g);
+            float h = hash21(id);
+            float density = (k == 0 ? 0.03 : 0.04) + band * (k == 0 ? 0.04 : 0.12);
+            if (h > 1.0 - density) {
+                float2 c = id + 0.5 + (float2(hash21(id + 3.1), hash21(id + 7.7)) - 0.5) * 0.8;
+                float tw = 0.6 + 0.4 * sin(t * (0.6 + h * 2.0) + h * 40.0);
+                float3 tint = fract(h * 37.0) < 0.3 ? mix(white, gold, 0.5) : (fract(h * 53.0) < 0.3 ? silver : white);
+                col += tint * exp(-length(g - c) * (k == 0 ? 3.2 : 4.5)) * (k == 0 ? 0.6 : 0.35) * tw * smoothstep(0.25, 0.8, ds);
+            }
+        }
+    }
+    // a star falling, every 7 s or so
+    {
+        float k = floor(t / 7.0);
+        float tt = t - k * 7.0;
+        if (tt < 0.9) {
+            float2 a = float2((hash21(float2(k, 1.0)) * 1.6 - 0.8) * aspect, 0.95 - hash21(float2(k, 2.0)) * 0.25);
+            float2 dir = normalize(float2(hash21(float2(k, 3.0)) > 0.5 ? 1.0 : -1.0, -0.38));
+            float2 head = a + dir * tt * 1.4;
+            float along = clamp(dot(p - head, -dir) / 0.3, 0.0, 1.0);
+            float dseg = sdSeg(p, head, head - dir * 0.3);
+            float life = smoothstep(0.0, 0.1, tt) * smoothstep(0.9, 0.6, tt);
+            col += mix(white, silver, along) * exp(-dseg * 700.0) * (1.0 - along) * life * 0.9;
+        }
+    }
+    // the ring of copper light, faint in the sky itself
+    col += gold * (exp(-pow((ds - front) / 0.006, 2.0)) * 0.1 + exp(-pow((ds - front) / 0.06, 2.0)) * 0.025)
+           * fade * smoothstep(R, R * 1.6, ds);
+"#),
+            ("sun", r#"    // ---- the moon: copper-red in the planet's shadow, its seas dark on it,
+    // a sliver of white light on the limb the shadow is leaving
+    {
+        float disc = smoothstep(px * 1.5, -px * 1.5, ds - R);
+        float dm = length(p - M) - R * 1.08;
+        float2 mp = sp / R;
+        float maria = vnoise(mp * 3.0 + 4.0) * 0.6 + vnoise(mp * 7.0 + 1.0) * 0.4;
+        float3 blood = mix(float3(0.42, 0.10, 0.08), float3(0.78, 0.30, 0.16), 0.5 + 0.5 * dot(mp, normalize(float2(0.6, -0.5))));
+        blood *= 0.75 + 0.35 * smoothstep(0.35, 0.7, maria);
+        // the umbra's edge: brighter, warmer toward the limb that's leaving it
+        float rim = smoothstep(-0.03, 0.02, -dm);
+        blood = mix(blood, gold * 1.1, (1.0 - rim) * 0.6);
+        col = mix(col, blood, disc);
+        // the sliver of direct moonlight
+        float sliver = disc * smoothstep(-px * 1.5, px * 1.5, dm);
+        col += mix(silver, white, 0.6) * sliver * 1.2;
+        // the shadow's glow round it
+        col += ember * 0.35 * exp(-max(ds - R, 0.0) * 7.0);
+        col += gold * 0.12 * exp(-max(ds - R, 0.0) * 2.5);
+        // Baily's beads — the last light breaking through the limb's hills
+        if (beads > 0.01) {
+            float2 mu = normalize(M - S);
+            for (int i = 0; i < 8; i++) {
+                float fi = float(i);
+                float2 tip = i < 4 ? T1 : T2;
+                float a0 = atan2(tip.y - S.y, tip.x - S.x);
+                float2 tdir = tip - S;
+                float side = sign(tdir.x * mu.y - tdir.y * mu.x);
+                float a = a0 + side * (0.05 + fmod(fi, 4.0) * 0.07);
+                float2 bp = S + float2(cos(a), sin(a)) * R * 1.005;
+                col += white * exp(-length(p - bp) * 300.0) * beads * 1.2;
+            }
+        }
+        // as the light breaks out: a star of moonlight on the edge
+        if (flash > 0.01) {
+            float2 dd = p - D;
+            col += white * exp(-length(dd) * 50.0) * flash * 1.4;
+            col += mix(white, silver, 0.4) * exp(-abs(dd.y) * 260.0) * exp(-abs(dd.x) * 2.2) * flash * 0.5;
+            col += gold * exp(-length(dd) * 7.0) * flash * 0.25;
+        }
+    }
+"#),
+        ],
+    ),
+    // Ring of Fire: an annular eclipse — the moon too small to cover the sun, a blazing ring with flames licking off it, a burning dusk of smoke and rising embers, the slates washed flame orange.
+    (
+        "eclipse-annular",
+        &[
+            ("palette", r#"    // Ring of Fire: flame orange and red, a pale flame for the light
+    float3 gold   = float3(1.00, 0.56, 0.22);
+    float3 ember  = float3(1.00, 0.28, 0.16);
+    float3 silver = float3(1.00, 0.84, 0.66);
+    float3 white  = float3(1.00, 0.96, 0.86);
+"#),
+            ("sun-place", r#"    // the sun, a little higher and larger, low over the planet on the right
+    float2 S = float2(aspect * 0.44, -0.18);
+    float R = 0.16;
+"#),
+            ("moon-place", r#"    // the moon too small to cover it, nearly centred, drifting through
+    float2 M = S + float2(-0.012 + 0.01 * sin(t * 0.05), 0.006);
+"#),
+            ("sky", r#"    // ---- the sky: a burning dusk — deep ember low down, a smoky violet
+    // night above, the air shimmering in the heat of the ring
+    float3 col = mix(float3(0.11, 0.035, 0.03), float3(0.022, 0.016, 0.04), smoothstep(-0.9, 0.9, p.y));
+    col += ember * 0.16 * exp(-ds * 1.0);
+    col += gold * 0.08 * smoothstep(0.2, -1.1, p.y);
+    col += gold * 0.06 * flash * exp(-ds * 0.8);
+    // smoke drifting across, lit from below by the ring
+    {
+        float n = vnoise(p * 1.3 + float2(t * 0.012, 0.0)) * 0.6 + vnoise(p * 3.1 - float2(0.0, t * 0.01)) * 0.4;
+        float smoke = smoothstep(0.4, 0.85, n) * smoothstep(-0.6, 0.6, p.y);
+        col += mix(float3(0.10, 0.05, 0.07), gold * 0.5, exp(-ds * 1.4)) * smoke * 0.18;
+    }
+    // a few stars high up, where the glow gives out
+    {
+        float2 g = p * 70.0;
+        float2 id = floor(g);
+        float h = hash21(id);
+        if (h > 0.985) {
+            float2 c = id + 0.5 + (float2(hash21(id + 3.1), hash21(id + 7.7)) - 0.5) * 0.7;
+            float tw = 0.6 + 0.4 * sin(t * (0.6 + h * 2.0) + h * 40.0);
+            col += silver * exp(-length(g - c) * 3.5) * 0.45 * tw * smoothstep(0.6, 1.5, ds) * smoothstep(0.0, 0.6, p.y);
+        }
+    }
+    // embers rising on the heat
+    {
+        float2 g = float2(p.x * 7.0, p.y * 5.0 - t * 0.35);
+        float2 id = floor(g);
+        float h = hash21(id + 71.0);
+        if (h > 0.93) {
+            float2 c = id + 0.5 + (float2(hash21(id + 1.7), hash21(id + 4.1)) - 0.5) * 0.7;
+            c.x += 0.25 * sin(t * 0.6 + h * 20.0);
+            col += mix(ember, gold, h) * exp(-length(g - c) * 11.0) * 0.5 * smoothstep(0.4, -0.9, p.y);
+        }
+    }
+    // shafts of light from the ring, slowly turning
+    {
+        float a = atan2(sp.y, sp.x);
+        float rays = 0.5 + 0.5 * sin(a * 13.0 + t * 0.05) * sin(a * 19.0 - t * 0.04 + 1.3);
+        col += gold * (0.1 + 0.06 * flash) * pow(rays, 3.0) * exp(-ds * 0.85) * smoothstep(R, R * 2.5, ds);
+    }
+    // the ring of firelight, faint in the sky itself
+    col += gold * (exp(-pow((ds - front) / 0.006, 2.0)) * 0.12 + exp(-pow((ds - front) / 0.06, 2.0)) * 0.03)
+           * fade * smoothstep(R, R * 1.6, ds);
+"#),
+            ("sun", r#"    // ---- the ring of fire: the moon too small to cover the sun, the
+    // whole of its edge left burning round the black
+    {
+        float dm = length(p - M) - R * 0.86;
+        float sun = smoothstep(px * 1.5, -px * 1.5, ds - R);
+        float lit = sun * smoothstep(-px * 1.5, px * 1.5, dm);
+        col += gold * 0.7 * exp(-max(ds - R, 0.0) * 8.0);
+        col += ember * 0.35 * exp(-max(ds - R, 0.0) * 2.6);
+        col = mix(col, float3(0.03, 0.012, 0.01), sun * (1.0 - lit));
+        // the ring: white-hot where it's thinnest, flame orange round the rest
+        float thin = clamp((R - length(M - S) - R * 0.86) / (R * 0.14), 0.0, 1.0);
+        float3 fire = mix(white, gold, smoothstep(0.0, 0.03, dm));
+        col += fire * lit * (1.4 + 0.4 * sin(atan2(sp.y, sp.x) * 9.0 + t * 0.6));
+        // the black moon's faint rim against the fire
+        col += ember * 0.4 * smoothstep(px * 2.0, 0.0, abs(dm)) * sun * (1.0 - lit);
+        // flames licking off the ring
+        if (ds > R && ds < R * 2.6) {
+            float a = atan2(sp.y, sp.x);
+            float fray = vnoise(float2(a * 12.0, ds * 9.0 - t * 0.35)) * 0.6 + vnoise(float2(a * 27.0, t * 0.12)) * 0.4;
+            float reach = (ds - R) / (R * (0.4 + 1.2 * fray));
+            col += mix(gold, ember, smoothstep(0.0, 0.7, reach)) * exp(-reach * 3.0) * smoothstep(0.35, 0.8, fray) * 0.4;
+        }
+        // Baily's beads where the moon comes nearest the edge
+        if (beads > 0.01) {
+            float2 mu = normalize(M - S);
+            for (int i = 0; i < 6; i++) {
+                float fi = float(i);
+                float a = atan2(mu.y, mu.x) + (fi - 2.5) * 0.12;
+                float2 bp = S + float2(cos(a), sin(a)) * R * 0.99;
+                col += white * exp(-length(p - bp) * 300.0) * beads * 1.4;
+            }
+        }
+        if (flash > 0.01) {
+            float2 dd = p - D;
+            col += white * exp(-length(dd) * 45.0) * flash * 1.6;
+            col += mix(white, gold, 0.4) * exp(-abs(dd.y) * 260.0) * exp(-abs(dd.x) * 1.8) * flash * 0.7;
+            col += gold * exp(-length(dd) * 6.0) * flash * 0.35;
+        }
+    }
+"#),
+        ],
+    ),
+    // Aurora: the eclipse over an ice world — aurora curtains rippling across the sky, mint with a violet fringe, ice crystals glittering down, the slates washed mint.
+    (
+        "eclipse-aurora",
+        &[
+            ("palette", r#"    // Aurora: the aurora's mint and its violet fringe, ice for the light
+    float3 gold   = float3(0.50, 0.97, 0.78);
+    float3 ember  = float3(0.72, 0.52, 1.00);
+    float3 silver = float3(0.74, 0.90, 1.00);
+    float3 white  = float3(0.93, 1.00, 0.98);
+"#),
+            ("sky", r#"    // ---- the sky: a polar night, deep teal low down, and the aurora hung
+    // across it in curtains that ripple and breathe
+    float3 col = mix(float3(0.016, 0.055, 0.07), float3(0.006, 0.014, 0.034), smoothstep(-1.0, 1.0, p.y));
+    col += silver * 0.04 * exp(-ds * 1.1);
+    // the curtains: three of them, folded, hanging from a bright lower hem
+    for (int k = 0; k < 3; k++) {
+        float fk = float(k);
+        float hem = -0.05 + fk * 0.22 + 0.12 * sin(p.x * (0.9 + fk * 0.3) + t * (0.05 + fk * 0.02) + fk * 2.0)
+                  + 0.05 * sin(p.x * 3.1 - t * 0.09 + fk);
+        float above = p.y - hem;
+        if (above < -0.05 || above > 0.9) continue;
+        float folds = vnoise(float2(p.x * (5.0 + fk * 2.5) + t * 0.12 + fk * 9.0, t * 0.05));
+        folds = smoothstep(0.25, 0.85, folds);
+        float rays = pow(vnoise(float2(p.x * 55.0 + fk * 13.0, t * 0.35)), 1.6) * 0.8 + 0.2;
+        float body = exp(-max(above, 0.0) * (2.2 + fk * 0.8)) * smoothstep(-0.04, 0.015, above);
+        float3 tint = mix(gold, ember, smoothstep(0.08, 0.55, above));
+        col += tint * body * (0.15 + 0.85 * folds) * rays * (0.6 - fk * 0.14);
+        col += mix(white, gold, 0.4) * exp(-abs(above) * 70.0) * folds * 0.16;
+    }
+    // stars through it
+    {
+        float2 g = p * 70.0;
+        float2 id = floor(g);
+        float h = hash21(id);
+        if (h > 0.982) {
+            float2 c = id + 0.5 + (float2(hash21(id + 3.1), hash21(id + 7.7)) - 0.5) * 0.7;
+            float tw = 0.6 + 0.4 * sin(t * (0.6 + h * 2.0) + h * 40.0);
+            col += silver * exp(-length(g - c) * 3.5) * 0.5 * tw * smoothstep(0.4, 1.2, ds);
+        }
+    }
+    // a star falling, every 7 s or so
+    {
+        float k = floor(t / 7.0);
+        float tt = t - k * 7.0;
+        if (tt < 0.9) {
+            float2 a = float2((hash21(float2(k, 1.0)) * 1.6 - 0.8) * aspect, 0.95 - hash21(float2(k, 2.0)) * 0.25);
+            float2 dir = normalize(float2(hash21(float2(k, 3.0)) > 0.5 ? 1.0 : -1.0, -0.38));
+            float2 head = a + dir * tt * 1.4;
+            float along = clamp(dot(p - head, -dir) / 0.3, 0.0, 1.0);
+            float dseg = sdSeg(p, head, head - dir * 0.3);
+            float life = smoothstep(0.0, 0.1, tt) * smoothstep(0.9, 0.6, tt);
+            col += mix(white, silver, along) * exp(-dseg * 700.0) * (1.0 - along) * life * 0.9;
+        }
+    }
+    // the ring of light rolling out, faint in the sky itself
+    col += gold * (exp(-pow((ds - front) / 0.006, 2.0)) * 0.1 + exp(-pow((ds - front) / 0.06, 2.0)) * 0.025)
+           * fade * smoothstep(R, R * 1.6, ds);
+"#),
+            ("planet", r#"    // ---- the planet: an ice world, its snow catching the aurora, a thin
+    // icy blue air along its edge
+    {
+        float Rp = 5.5;
+        float2 C = float2(-aspect * 0.1, -0.9 - Rp);
+        float dp = length(p - C) - Rp;
+        float ground = smoothstep(px * 1.5, -px * 1.5, dp);
+        float snow = vnoise(float2(p.x * 6.0, dp * 30.0)) * 0.5 + vnoise(float2(p.x * 17.0, dp * 70.0)) * 0.5;
+        float3 ice = mix(float3(0.02, 0.05, 0.07), float3(0.10, 0.18, 0.22), smoothstep(-0.25, 0.0, dp) * (0.6 + 0.4 * snow));
+        // the aurora's light lying on the snow
+        ice += gold * 0.08 * (0.5 + 0.5 * sin(p.x * 2.0 + t * 0.07)) * smoothstep(-0.3, 0.0, dp);
+        col = mix(col, ice, ground);
+        col += silver * exp(-max(dp, 0.0) * 22.0) * 0.12 * (1.0 - ground);
+        col += white * exp(-abs(dp) * 500.0) * 0.35;
+    }
+"#),
+            ("sun", r#"    // ---- the sun: a pale crescent, a moon sliding across it, its corona
+    // tinted by the aurora's air
+    {
+        float dm = length(p - M) - R * 0.97;
+        float sun = smoothstep(px * 1.5, -px * 1.5, ds - R);
+        float lit = sun * smoothstep(-px * 1.5, px * 1.5, dm);
+        float3 pale = float3(1.0, 0.96, 0.85);
+        col += pale * 0.35 * exp(-max(ds - R, 0.0) * 9.0);
+        col += gold * 0.2 * exp(-max(ds - R, 0.0) * 3.0);
+        col = mix(col, float3(0.01, 0.03, 0.05), sun * (1.0 - lit));
+        col += mix(pale, white, smoothstep(0.03, 0.0, dm)) * lit * 1.4;
+        col += silver * 0.25 * smoothstep(px * 2.0, 0.0, abs(dm)) * sun * (1.0 - lit);
+        if (ds > R && ds < R * 3.2) {
+            float a = atan2(sp.y, sp.x);
+            float fray = vnoise(float2(a * 9.0, ds * 6.0 - t * 0.15)) * 0.6 + vnoise(float2(a * 23.0, t * 0.05)) * 0.4;
+            float reach = (ds - R) / (R * (0.6 + 1.6 * fray));
+            col += mix(white, gold, smoothstep(0.0, 0.6, reach)) * exp(-reach * 3.0) * smoothstep(0.35, 0.8, fray) * 0.33;
+        }
+        if (beads > 0.01) {
+            float2 mu = normalize(M - S);
+            for (int i = 0; i < 8; i++) {
+                float fi = float(i);
+                float2 tip = i < 4 ? T1 : T2;
+                float a0 = atan2(tip.y - S.y, tip.x - S.x);
+                float2 tdir = tip - S;
+                float side = sign(tdir.x * mu.y - tdir.y * mu.x);
+                float a = a0 + side * (0.05 + fmod(fi, 4.0) * 0.07);
+                float2 bp = S + float2(cos(a), sin(a)) * R * 1.005;
+                col += white * exp(-length(p - bp) * 300.0) * beads * 1.5;
+            }
+        }
+        if (flash > 0.01) {
+            float2 dd = p - D;
+            col += white * exp(-length(dd) * 45.0) * flash * 2.0;
+            col += mix(white, gold, 0.4) * exp(-abs(dd.y) * 260.0) * exp(-abs(dd.x) * 1.8) * flash * 0.8;
+            col += gold * exp(-length(dd) * 6.0) * flash * 0.3;
+        }
+    }
+"#),
+            ("dust", r#"    // ---- ice crystals glittering as they drift down
+    {
+        float2 g = float2(p.x * 9.0, p.y * 9.0 + t * 0.18);
+        float2 id = floor(g);
+        float h = hash21(id + 31.0);
+        if (h > 0.9) {
+            float2 c = id + 0.5 + (float2(hash21(id + 1.3), hash21(id + 2.9)) - 0.5) * 0.7;
+            c.x += 0.2 * sin(t * 0.3 + h * 30.0);
+            float tw = pow(0.5 + 0.5 * sin(t * 2.3 + h * 50.0), 4.0);
+            col += mix(silver, gold, h) * exp(-length(g - c) * 14.0) * 0.4 * tw;
+        }
+    }
+"#),
+        ],
+    ),
+    // Binary: two suns — the gold one eclipsed, a blue-white companion high on the left throwing its own shafts and cold light, the planet's air lit gold on one side and blue on the other.
+    (
+        "eclipse-binary",
+        &[
+            ("palette", r#"    // Binary: a warm gold sun eclipsed, a blue-white companion beyond it
+    float3 gold   = float3(1.00, 0.78, 0.42);
+    float3 ember  = float3(1.00, 0.50, 0.40);
+    float3 silver = float3(0.58, 0.77, 1.00);
+    float3 white  = float3(0.96, 0.98, 1.00);
+"#),
+            ("sky", r#"    // ---- the sky: two suns. The gold one low on the right is eclipsed; its
+    // blue-white companion stands high on the left, throwing a cold light
+    // and its own shafts across the sky, so the night is gold on one side
+    // and blue on the other
+    float2 B = float2(-aspect * 0.55, 0.5);
+    float db = length(p - B);
+    float3 col = mix(float3(0.026, 0.032, 0.066), float3(0.008, 0.012, 0.032), smoothstep(-1.0, 1.0, p.y));
+    col += ember * 0.10 * exp(-ds * 1.1);
+    col += silver * 0.12 * exp(-db * 1.0);
+    col += gold * 0.05 * smoothstep(0.2, -1.1, p.y);
+    col += gold * 0.06 * flash * exp(-ds * 0.8);
+    // the companion: a hot white core, a blue glow, slow spikes of light
+    {
+        float2 bp = p - B;
+        col += white * exp(-db * 60.0) * 1.4;
+        col += silver * exp(-db * 9.0) * 0.45;
+        col += silver * exp(-db * 2.4) * 0.1;
+        float spikes = exp(-abs(bp.y) * 220.0) * exp(-abs(bp.x) * 2.5) + exp(-abs(bp.x) * 220.0) * exp(-abs(bp.y) * 2.5);
+        col += mix(white, silver, 0.5) * spikes * 0.4;
+        float a = atan2(bp.y, bp.x);
+        float rays = 0.5 + 0.5 * sin(a * 9.0 - t * 0.04) * sin(a * 14.0 + t * 0.03 + 2.0);
+        col += silver * 0.08 * pow(rays, 3.0) * exp(-db * 1.2) * smoothstep(0.03, 0.2, db);
+        // a corona of its own, breathing
+        float cor = vnoise(float2(a * 7.0, db * 10.0 - t * 0.2));
+        col += silver * exp(-(db - 0.04) * 25.0) * smoothstep(0.03, 0.05, db) * (0.2 + 0.25 * cor) * (0.85 + 0.15 * sin(t * 0.5));
+    }
+    // faint stars, away from both suns
+    {
+        float2 g = p * 70.0;
+        float2 id = floor(g);
+        float h = hash21(id);
+        if (h > 0.985) {
+            float2 c = id + 0.5 + (float2(hash21(id + 3.1), hash21(id + 7.7)) - 0.5) * 0.7;
+            float tw = 0.6 + 0.4 * sin(t * (0.6 + h * 2.0) + h * 40.0);
+            col += mix(silver, white, h) * exp(-length(g - c) * 3.5) * 0.5 * tw * smoothstep(0.4, 1.2, ds) * smoothstep(0.2, 0.8, db);
+        }
+    }
+    // a nebula between them, gold toward one and blue toward the other
+    {
+        float n = vnoise(p * 1.6 + float2(t * 0.01, 0.0)) * 0.6 + vnoise(p * 3.7 - float2(0.0, t * 0.008)) * 0.4;
+        float veil = smoothstep(0.45, 0.85, n) * smoothstep(-0.3, 0.8, p.y);
+        float side = smoothstep(-0.6, 0.6, (ds - db) * 0.8);
+        col += mix(ember * 0.5, silver * 0.4, side) * veil * 0.11;
+    }
+    // a star falling, every 7 s or so
+    {
+        float k = floor(t / 7.0);
+        float tt = t - k * 7.0;
+        if (tt < 0.9) {
+            float2 a = float2((hash21(float2(k, 1.0)) * 1.6 - 0.8) * aspect, 0.95 - hash21(float2(k, 2.0)) * 0.25);
+            float2 dir = normalize(float2(hash21(float2(k, 3.0)) > 0.5 ? 1.0 : -1.0, -0.38));
+            float2 head = a + dir * tt * 1.4;
+            float along = clamp(dot(p - head, -dir) / 0.3, 0.0, 1.0);
+            float dseg = sdSeg(p, head, head - dir * 0.3);
+            float life = smoothstep(0.0, 0.1, tt) * smoothstep(0.9, 0.6, tt);
+            col += mix(white, silver, along) * exp(-dseg * 700.0) * (1.0 - along) * life * 0.9;
+        }
+    }
+    // shafts from the eclipsed sun, slowly turning
+    {
+        float a = atan2(sp.y, sp.x);
+        float rays = 0.5 + 0.5 * sin(a * 11.0 + t * 0.05) * sin(a * 17.0 - t * 0.04 + 1.3);
+        col += gold * (0.07 + 0.05 * flash) * pow(rays, 3.0) * exp(-ds * 0.9) * smoothstep(R, R * 2.5, ds);
+    }
+    // the ring of sunlight, faint in the sky itself
+    col += gold * (exp(-pow((ds - front) / 0.006, 2.0)) * 0.1 + exp(-pow((ds - front) / 0.06, 2.0)) * 0.025)
+           * fade * smoothstep(R, R * 1.6, ds);
+"#),
+            ("planet", r#"    // ---- the planet: its air lit gold under one sun and blue under the
+    // other, cities on the night between
+    {
+        float Rp = 5.5;
+        float2 C = float2(-aspect * 0.1, -0.9 - Rp);
+        float dp = length(p - C) - Rp;
+        float lit = exp(-length(p - float2(S.x, -0.88)) * 1.1);
+        float coldLit = exp(-length(p - float2(B.x, -0.8)) * 1.0);
+        float ground = smoothstep(px * 1.5, -px * 1.5, dp);
+        float3 night = mix(float3(0.008, 0.010, 0.022), float3(0.030, 0.026, 0.035), lit * smoothstep(-0.25, 0.0, dp));
+        night += silver * 0.03 * coldLit * smoothstep(-0.25, 0.0, dp);
+        col = mix(col, night, ground);
+        col += mix(ember, gold, 0.5) * exp(-max(dp, 0.0) * 22.0) * (0.03 + 0.45 * lit) * (1.0 - ground);
+        col += silver * exp(-max(dp, 0.0) * 18.0) * 0.35 * coldLit * (1.0 - ground);
+        col += white * exp(-abs(dp) * 500.0) * (0.05 + 0.7 * lit + 0.5 * coldLit);
+        col += gold * exp(-abs(dp) * 60.0) * (0.25 * lit + 0.2 * beads * lit) * (1.0 - ground);
+        if (ground > 0.5) {
+            float2 g = p * 90.0;
+            float2 id = floor(g);
+            float h = hash21(id + 51.0);
+            if (h > 0.97 && dp > -0.18) {
+                float2 c = id + 0.5;
+                col += ember * exp(-length(g - c) * 4.0) * 0.4 * (0.6 + 0.4 * sin(t * 0.7 + h * 30.0));
+            }
+        }
+    }
+"#),
+        ],
+    ),
+];
+
+fn eclipse_variant_source(name: &str) -> Option<&'static str> {
+    static BUILT: std::sync::OnceLock<Vec<(&'static str, &'static str)>> = std::sync::OnceLock::new();
+    let built = BUILT.get_or_init(|| {
+        let base = BUILTINS.iter().find(|(n, _)| *n == "eclipse").map(|(_, s)| *s).unwrap_or("");
+        ECLIPSE_VARIANTS
+            .iter()
+            .map(|(n, sections)| {
+                let mut src = base.to_string();
+                for (tag, body) in sections.iter() {
+                    let (open, close) = (format!("//~{tag}\n"), format!("//~/{tag}\n"));
+                    if let (Some(i), Some(j)) = (src.find(&open), src.find(&close)) {
+                        src = format!("{}{}{}", &src[..i + open.len()], body, &src[j..]);
+                    }
+                }
+                (*n, &*Box::leak(src.into_boxed_str()))
+            })
+            .collect()
+    });
+    built.iter().find(|(n, _)| *n == name).map(|(_, s)| *s)
+}
+
 fn variant_source(name: &str) -> Option<&'static str> {
     static BUILT: std::sync::OnceLock<Vec<(&'static str, &'static str)>> = std::sync::OnceLock::new();
     let built = BUILT.get_or_init(|| {
@@ -5440,6 +6165,7 @@ pub fn builtin_source(name: &str) -> Option<&'static str> {
     // Solar Slate became Eclipse's wallpaper, and kept its own name too.
     let name = if name == "solar-slate" { "eclipse" } else { name };
     BUILTINS.iter().find(|(n, _)| *n == name).map(|(_, s)| *s).or_else(|| variant_source(name))
+        .or_else(|| eclipse_variant_source(name))
 }
 
 /// How often a built-in is drawn, when it asks for something other than the
@@ -5453,6 +6179,8 @@ pub fn builtin_fps(name: &str) -> Option<f64> {
         // the stars twinkle, the water stirs, fireflies drift: 20 is plenty
         "dusk" | "dusk-orbit" | "dusk-rings" => Some(20.0),
         "dusk-nebula" => Some(15.0),
+        // totality, close up: the corona turns slowly
+        "eclipse-corona" => Some(24.0),
         // all but still
         "solitude" | "paper" | "moss" => Some(15.0),
         _ => None,
@@ -5464,6 +6192,7 @@ pub fn builtin_names() -> Vec<&'static str> {
         .iter()
         .map(|(n, _)| *n)
         .chain(VARIANT_FAMILIES.iter().flat_map(|(_, _, variants)| variants.iter().map(|(n, _)| *n)))
+        .chain(ECLIPSE_VARIANTS.iter().map(|(n, _)| *n))
         .collect()
 }
 
