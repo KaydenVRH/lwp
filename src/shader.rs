@@ -360,6 +360,127 @@ const STILL_FORMAT: MTLPixelFormat = MTLPixelFormat::RGBA16Float;
 
 // ---- built-ins ------------------------------------------------------------
 
+/// What Dusk's space wallpapers (`dusk-orbit`, `dusk-nebula`, `dusk-rings`)
+/// share: noise, the evening's palette, stars, meteors, a crescent moon, the
+/// finish, and reading their still pass.
+macro_rules! dusk_space {
+    () => {
+        r#"
+static float hash21(float2 p) {
+    p = fract(p * float2(234.34, 435.345));
+    p += dot(p, p + 34.23);
+    return fract(p.x * p.y);
+}
+static float hashS(float2 p) {
+    return fract(sin(dot(p, float2(127.1, 311.7))) * 43758.5453);
+}
+static float vnoise(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 w = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash21(i), hash21(i + float2(1, 0)), w.x),
+               mix(hash21(i + float2(0, 1)), hash21(i + float2(1, 1)), w.x), w.y);
+}
+static float fbm(float2 p) {
+    float v = 0.0, a = 0.5;
+    for (int i = 0; i < 5; i++) { v += a * vnoise(p); p = p * 2.03 + 7.0; a *= 0.5; }
+    return v;
+}
+static float fbm3(float2 p) {
+    float v = 0.0, a = 0.5;
+    for (int i = 0; i < 3; i++) { v += a * vnoise(p); p = p * 2.03 + 7.0; a *= 0.5; }
+    return v / 0.875;
+}
+
+constant float3 NIGHT  = float3(0.035, 0.026, 0.078);  // deep space
+constant float3 INDIGO = float3(0.149, 0.114, 0.290);  // #261d4a
+constant float3 PLUM   = float3(0.369, 0.247, 0.471);  // #5e3f78
+constant float3 LAV    = float3(0.702, 0.616, 0.949);  // #b39df2
+constant float3 ROSE   = float3(0.898, 0.561, 0.714);  // #e58fb6
+constant float3 PEACH  = float3(0.957, 0.682, 0.541);  // #f4ae8a
+constant float3 GOLD   = float3(0.922, 0.788, 0.498);  // #ebc97f
+constant float3 MOON   = float3(1.000, 0.950, 0.900);
+
+// One layer of stars over the plane: brightness 0…1 at p (no twinkle; the
+// live pass multiplies its own in), and the star's tint and a seed.
+static float starLayer(float2 p, float scale, float density, float px, thread float3 &tint, thread float &seed) {
+    float2 sg = p * scale;
+    float2 cell = floor(sg);
+    float r = hashS(cell + 0.37);
+    if (r < 1.0 - density) return 0.0;
+    float2 off = float2(hashS(cell + 3.1), hashS(cell + 7.7)) - 0.5;
+    float d = length(fract(sg) - 0.5 - off * 0.85) / scale;
+    float size = px * (0.7 + 1.4 * hashS(cell + 1.3));
+    float hue = hashS(cell + 5.5);
+    tint = hue < 0.2 ? mix(MOON, PEACH, 0.5) : (hue > 0.75 ? mix(MOON, LAV, 0.55) : float3(0.95, 0.93, 1.0));
+    seed = r * 50.0;
+    return smoothstep(size * 1.6, 0.0, d) * (0.35 + 0.65 * hashS(cell + 9.1));
+}
+
+// The sky's stars, twinkling: three layers, the finest thicker in `band`.
+static float3 stars(float2 p, float px, float t, float band) {
+    float3 col = float3(0.0);
+    float3 tint; float seed;
+    float st = starLayer(p, 48.0, 0.04, px, tint, seed);
+    col += tint * st * 1.2 * (0.6 + 0.4 * sin(t * (0.6 + fract(seed) * 1.4) + seed));
+    st = starLayer(p + 3.7, 110.0, 0.045, px, tint, seed);
+    col += tint * st * 0.6 * (0.55 + 0.45 * sin(t * (0.9 + fract(seed) * 1.2) + seed));
+    st = starLayer(p + 9.1, 200.0, 0.015 + 0.07 * band, px, tint, seed);
+    col += tint * st * 0.45 * (0.6 + 0.4 * sin(t * 1.3 + seed));
+    return col;
+}
+
+// A meteor now and then: `period` seconds apart, in the box above `floorY`.
+static float3 meteor(float2 p, float t, float aspect, float px, float period, float floorY) {
+    float k = floor(t / period);
+    float ph = t - k * period;
+    float dur = 1.0;
+    if (ph >= dur) return float3(0.0);
+    float2 a = float2((hash21(float2(k, 1.7)) - 0.5) * aspect * 1.4, 0.35 + 0.5 * hash21(float2(k, 4.2)));
+    float2 dir = normalize(float2(hash21(float2(k, 9.1)) > 0.5 ? 1.0 : -1.0, -0.45));
+    float sm = ph / dur;
+    float2 head = a + dir * sm * 0.6;
+    if (head.y < floorY) return float3(0.0);
+    float2 rel = p - head;
+    float behind = dot(rel, -dir);
+    float off = abs(rel.x * dir.y - rel.y * dir.x);
+    float trail = smoothstep(px * 1.3, 0.0, off) * step(0.0, behind) * (1.0 - smoothstep(0.0, 0.22, behind));
+    float headGlow = exp(-length(rel) / (px * 2.0));
+    return mix(PEACH, MOON, 0.6) * (trail * 0.8 + headGlow) * sin(sm * 3.14159);
+}
+
+// A small crescent moon with the old moon in its arms, at `at`, radius `R`.
+static float3 crescentMoon(float2 p, float2 at, float R, float px, float3 col, thread float &cover) {
+    float2 mp = p - at;
+    float dm = length(mp);
+    float disc = smoothstep(R + px, R - px, dm);
+    float bite = smoothstep(R * 0.97 + px, R * 0.97 - px, length(mp - float2(-R * 0.4, R * 0.24)));
+    float crescent = disc * (1.0 - bite);
+    col = mix(col, mix(INDIGO, LAV, 0.3), disc * bite * 0.3);
+    col = mix(col, MOON, crescent * 0.92);
+    col += LAV * (exp(-dm * 9.0) * 0.1 + exp(-dm * 2.6) * 0.035);
+    cover = disc;
+    return col;
+}
+
+// Grain against banding, and a soft vignette.
+static float3 finish(float3 col, float2 uv, float2 res) {
+    col += (hash21(floor(uv * res)) - 0.5) * 0.008;
+    float2 vq = (uv - 0.5) * 2.0;
+    col *= 1.0 - 0.18 * dot(vq, vq);
+    return max(col, 0.0);
+}
+
+// Where the still pass drew `p` (textures count rows from the top).
+static float4 stillAt(float2 p, float aspect, texture2d<float> still) {
+    constexpr sampler smp(filter::linear, address::clamp_to_edge);
+    float2 uv = p / (float2(aspect, 1.0) * 2.0) + 0.5;
+    return still.sample(smp, float2(uv.x, 1.0 - uv.y));
+}
+"#
+    };
+}
+
 pub const BUILTINS: &[(&str, &str)] = &[
     (
         "plasma",
@@ -4735,6 +4856,397 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
 }
 "#,
     ),
+    (
+        "dusk-orbit",
+        concat!(dusk_space!(), r#"
+// Dusk: Orbit — the evening seen from orbit. The night side of a planet
+// fills the foot of the screen, its curved edge lit by a thin atmosphere
+// that runs from lavender through rose into the peach of a sun just coming
+// up over it on the left, rays fanning from it. City lights glitter on the
+// dark ground; above, deep space: the galaxy's band, nebulae in the
+// evening's colours, stars, and a crescent moon. The stars and cities
+// twinkle, the sunrise breathes, a satellite crosses now and then and
+// meteors burn up in the air.
+
+struct Orbit {
+    float aspect;
+    float px;
+    float t;
+    float2 C;      // the planet's centre, far below the screen
+    float R;       // its radius
+    float2 sun;    // just behind the limb
+};
+
+static Orbit orbitFor(float2 res, float t) {
+    Orbit o;
+    o.aspect = res.x / max(res.y, 1.0);
+    o.px = 2.0 / max(res.y, 1.0);
+    o.t = t;
+    o.R = 3.6;
+    o.C = float2(o.aspect * 0.12, -0.5 - o.R);
+    float sx = -o.aspect * 0.5;
+    float dx = sx - o.C.x;
+    o.sun = float2(sx, o.C.y + sqrt(max(o.R * o.R - dx * dx, 0.0)) - 0.01);
+    return o;
+}
+
+// The atmosphere's colour at a point on the limb: the sunrise's peach and
+// white near the sun, rose, then lavender fading off on the far side.
+static float3 airColour(float2 p, thread const Orbit &o) {
+    float k = clamp(length(p - o.sun) / (o.aspect * 1.6), 0.0, 1.0);
+    float3 c = mix(MOON, PEACH, smoothstep(0.0, 0.08, k));
+    c = mix(c, ROSE, smoothstep(0.08, 0.35, k));
+    c = mix(c, LAV, smoothstep(0.35, 0.7, k));
+    return c * (1.0 - 0.65 * smoothstep(0.6, 1.0, k));
+}
+
+fragment float4 f_still(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]]) {
+    Orbit o = orbitFor(u.resolution, u.time);
+    float2 p = (in.uv - 0.5) * float2(o.aspect, 1.0) * 2.0;
+    float px = o.px;
+    float d = length(p - o.C) - o.R;   // height above the limb
+    float3 col;
+    float clear = 0.0;
+    float sunD = length((p - o.sun) * float2(0.55, 1.6));
+
+    if (d > 0.0) {
+        // space: darkest high up, a little indigo near the planet
+        col = mix(INDIGO * 0.75, NIGHT, smoothstep(0.0, 1.2, d));
+        // the galaxy: a faint dusty band across the dark
+        float2 n = normalize(float2(0.8, 1.0));
+        float across = dot(p - float2(-0.2, 0.55), n);
+        float band = exp(-across * across * 7.0);
+        float body = fbm(p * 2.4 + 11.0);
+        float lanes = smoothstep(0.5, 0.72, fbm3(p * 5.0 + 3.0));
+        col += mix(LAV, ROSE, body) * band * (0.3 + body) * (1.0 - 0.6 * lanes) * 0.11 * smoothstep(0.05, 0.4, d);
+        // nebulae in the evening's colours
+        float neb = fbm(p * 1.1 + float2(4.0, 1.0) + u.time * 0.002);
+        float3 nebCol = mix(PLUM, mix(LAV, ROSE, fbm3(p * 2.0 + 2.0)), 0.6);
+        col += nebCol * smoothstep(0.5, 0.85, neb) * 0.16 * smoothstep(0.1, 0.6, d);
+        // the air glowing above the limb, brightest toward the sunrise
+        float3 air = airColour(p, o);
+        col += air * exp(-d * 9.0) * 0.22;
+        col += air * exp(-d * 40.0) * 0.35;
+        // the sun just behind it: a hot point, a glow, rays, a lens streak
+        col += PEACH * exp(-sunD * 3.2) * 0.45;
+        col += MOON * exp(-length(p - o.sun) * 30.0) * 0.9;
+        float2 rv = p - o.sun;
+        float ang = atan2(rv.x, rv.y);
+        float rays = smoothstep(0.5, 0.9, vnoise(float2(ang * 10.0 + 3.0, 1.0)));
+        col += PEACH * rays * exp(-length(rv) * 2.2) * 0.12;
+        col += mix(PEACH, MOON, 0.4) * exp(-abs(p.y - o.sun.y) * 120.0) * exp(-abs(p.x - o.sun.x) * 1.4) * 0.35;
+        // a crescent moon high on the right
+        float cover;
+        col = crescentMoon(p, float2(o.aspect * 0.62, 0.64), 0.06, px, col, cover);
+        clear = smoothstep(0.02, 0.2, d) * (1.0 - cover) * (1.0 - clamp(exp(-sunD * 3.0) * 1.5, 0.0, 1.0));
+        clear *= 1.0 - 0.6 * lanes * band;
+    } else {
+        // the night side: dark ground and cloud, foreshortened toward the limb
+        float depth = -d;
+        float w = depth / (depth + 0.12);
+        float2 g = float2((p.x - o.C.x) * (1.2 + w * 2.0), w * 6.0);
+        float cloud = smoothstep(0.45, 0.8, fbm(g * 1.7 + 3.0));
+        float land = smoothstep(0.42, 0.58, fbm3(g * 0.9 + 17.0));
+        col = mix(NIGHT * 0.9, PLUM * 0.16, land * 0.6);
+        col = mix(col, mix(INDIGO, LAV, 0.18) * 0.55, cloud * 0.55);
+        // the dawn reaching across from the sunrise: clouds catch it first
+        float lit = exp(-length((p - o.sun) * float2(0.6, 2.2)) * 2.0);
+        col += mix(ROSE, PEACH, lit) * lit * (0.25 + 0.75 * cloud) * 0.55;
+        // the air seen edge-on, glowing just inside the limb
+        col += airColour(p, o) * exp(-depth * 55.0) * 0.45;
+        clear = 0.0;
+    }
+    // the limb itself: a hairline of lit air
+    col += airColour(p, o) * exp(-abs(d) / (px * 1.6)) * 0.85;
+    return float4(col, clear);
+}
+
+fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]],
+                       texture2d<float> still [[texture(0)]]) {
+    Orbit o = orbitFor(u.resolution, u.time);
+    float t = u.time;
+    float px = o.px;
+    float2 uv = in.uv;
+    float2 p = (uv - 0.5) * float2(o.aspect, 1.0) * 2.0;
+    float4 c = stillAt(p, o.aspect, still);
+    float3 col = c.rgb;
+    float d = length(p - o.C) - o.R;
+
+    if (d > 0.0) {
+        float2 n = normalize(float2(0.8, 1.0));
+        float across = dot(p - float2(-0.2, 0.55), n);
+        float band = exp(-across * across * 7.0);
+        col += stars(p, px, t, band) * c.a;
+        col += meteor(p, t, o.aspect, px, 23.0, o.C.y + o.R) * smoothstep(0.0, 0.05, d);
+        // a satellite crossing, glinting as it turns in the sun
+        float lap = 70.0;
+        float ph = fract(t / lap);
+        float2 sat = float2(mix(-o.aspect - 0.1, o.aspect + 0.1, ph), 0.15 + 0.25 * sin(ph * 3.1416));
+        float glint = 0.5 + 0.5 * pow(0.5 + 0.5 * sin(t * 2.1), 12.0);
+        col += MOON * exp(-length(p - sat) / (px * 1.3)) * 0.7 * glint * c.a;
+    } else {
+        // city lights on the night side, twinkling, none in the dawn
+        float depth = -d;
+        float w = depth / (depth + 0.12);
+        float2 g = float2((p.x - o.C.x) * (1.2 + w * 2.0), w * 6.0) * float2(26.0, 9.0);
+        float2 cell = floor(g);
+        float h = hash21(cell + 0.5);
+        float town = smoothstep(0.45, 0.6, fbm3(cell * 0.08 + 5.0));
+        if (h > 1.0 - 0.45 * town) {
+            float2 off = float2(hash21(cell + 2.0), hash21(cell + 6.0)) - 0.5;
+            float dl = length((fract(g) - 0.5 - off * 0.5) / float2(26.0, 9.0) * float2(1.0, 1.0));
+            float tw = 0.65 + 0.35 * sin(t * (0.7 + h * 2.0) + h * 40.0);
+            float dawn = exp(-length((p - o.sun) * float2(0.6, 2.2)) * 2.0);
+            float lamp = exp(-dl / (px * 1.3)) + exp(-dl / (px * 4.0)) * 0.25;
+            col += mix(GOLD, PEACH, h) * lamp * tw * (1.0 - dawn) * smoothstep(0.0, 0.03, depth) * 1.1;
+        }
+    }
+    // the sunrise breathing
+    col += PEACH * exp(-length(p - o.sun) * 14.0) * 0.12 * (0.5 + 0.5 * sin(t * 0.5));
+    return float4(finish(col, uv, u.resolution), 1.0);
+}
+"#),
+    ),
+    (
+        "dusk-nebula",
+        concat!(dusk_space!(), r#"
+// Dusk: Nebula — deep space in the evening's colours. A nebula of lavender
+// and plum billowing across the screen, rose where it thickens and the
+// peach of young stars burning at its heart, dark lanes of dust threading
+// through it; around it a field of stars, a few bright ones with spikes of
+// light. The stars twinkle, the heart breathes, and now and then a meteor
+// crosses.
+
+static float2 nebulaWarp(float2 p, float t) {
+    return float2(fbm(p * 1.1 + float2(1.7, 9.2) + t * 0.002), fbm(p * 1.1 + float2(8.3, 2.8) - t * 0.002));
+}
+
+// The heart of the nebula, where its young stars are.
+constant float2 HEART = float2(-0.35, 0.12);
+
+fragment float4 f_still(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]]) {
+    float aspect = u.resolution.x / max(u.resolution.y, 1.0);
+    float2 p = (in.uv - 0.5) * float2(aspect, 1.0) * 2.0;
+    float px = 2.0 / max(u.resolution.y, 1.0);
+    float t = u.time;
+
+    // the dark: indigo toward the nebula, black at the edges
+    float3 col = mix(NIGHT, INDIGO * 0.55, exp(-length((p - HEART) * float2(0.45, 0.8)) * 1.2));
+
+    // the nebula: warped clouds, thicker toward its heart
+    float2 q = nebulaWarp(p, t);
+    float n = fbm(p * 1.3 + q * 1.8);
+    float n2 = fbm(p * 2.6 + q * 2.4 + 4.0);
+    float shape = exp(-length((p - HEART) * float2(0.38, 0.7)) * 0.9);
+    float dens = clamp((n - 0.35) * 1.9 * (0.35 + shape), 0.0, 1.0);
+    float3 cloud = mix(PLUM * 1.3, LAV, smoothstep(0.25, 0.85, n2));
+    cloud = mix(cloud, ROSE, smoothstep(0.45, 0.9, dens) * 0.75);
+    cloud = mix(cloud, PEACH, smoothstep(0.7, 1.0, dens) * shape * 0.8);
+    col += cloud * dens * 0.85;
+    // filaments: bright thin edges where the cloud folds
+    float fil = 1.0 - abs(n2 * 2.0 - 1.0);
+    col += mix(LAV, ROSE, n) * pow(fil, 10.0) * dens * 0.5;
+    // the heart: young stars burning peach and white
+    float heart = exp(-length((p - HEART) * float2(0.8, 1.3)) * 3.2);
+    col += mix(PEACH, ROSE, 0.25) * heart * (0.35 + 0.8 * dens);
+    col += MOON * exp(-length(p - HEART) * 22.0) * 0.35;
+    // dust lanes winding through it
+    float dust = smoothstep(0.52, 0.72, fbm(p * 2.2 + q * 1.2 + 11.0)) * smoothstep(0.05, 0.4, dens + shape * 0.3);
+    col *= 1.0 - 0.7 * dust;
+
+    // a few bright stars with spikes of light
+    float spikes = 0.0;
+    for (int i = 0; i < 7; i++) {
+        float fi = float(i);
+        float2 at = float2((hashS(float2(fi, 3.0)) * 2.0 - 1.0) * aspect * 0.95, hashS(float2(fi, 8.0)) * 1.8 - 0.9);
+        float2 r = p - at;
+        float size = 0.6 + hashS(float2(fi, 5.0));
+        float core = exp(-length(r) / (px * 2.2 * size));
+        float cross = exp(-abs(r.x) / (px * 0.9)) * exp(-abs(r.y) * 34.0 / size)
+                    + exp(-abs(r.y) / (px * 0.9)) * exp(-abs(r.x) * 34.0 / size);
+        float3 tint = fi < 2.0 ? mix(MOON, PEACH, 0.4) : (fi < 4.0 ? mix(MOON, LAV, 0.4) : MOON);
+        col += tint * (core * 1.2 + cross * 0.35 + exp(-length(r) * 18.0 / size) * 0.08);
+        spikes += core;
+    }
+    float clear = (1.0 - 0.85 * dust) * (1.0 - clamp(dens * 0.35, 0.0, 0.6)) * (1.0 - clamp(spikes, 0.0, 1.0));
+    return float4(col, clear);
+}
+
+fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]],
+                       texture2d<float> still [[texture(0)]]) {
+    float aspect = u.resolution.x / max(u.resolution.y, 1.0);
+    float px = 2.0 / max(u.resolution.y, 1.0);
+    float t = u.time;
+    float2 uv = in.uv;
+    float2 p = (uv - 0.5) * float2(aspect, 1.0) * 2.0;
+    float4 c = stillAt(p, aspect, still);
+    float3 col = c.rgb;
+    // denser stars toward the nebula
+    float band = exp(-length((p - HEART) * float2(0.4, 0.7)) * 1.2);
+    col += stars(p, px, t, band) * c.a;
+    col += meteor(p, t, aspect, px, 29.0, -2.0) * c.a;
+    // the heart breathing
+    col += PEACH * exp(-length((p - HEART) * float2(0.8, 1.3)) * 4.5) * 0.08 * (0.5 + 0.5 * sin(t * 0.4));
+    return float4(finish(col, uv, u.resolution), 1.0);
+}
+"#),
+    ),
+    (
+        "dusk-rings",
+        concat!(dusk_space!(), r#"
+// Dusk: Rings — a ringed giant hanging in the evening's sky. Its bands run
+// plum, lavender and rose, lit from the upper left so a peach dawn lies along
+// its lit edge and its night side fades into the dark; its rings sweep round
+// it in bands of peach and lavender with gaps between, the near side across
+// its face, the far side behind it, and its shadow falls across them. Two
+// small moons, a faint nebula and the stars round it. The stars twinkle, the
+// little moon creeps along its orbit, meteors now and then.
+
+struct Giant {
+    float aspect;
+    float px;
+    float2 at;    // its centre
+    float R;      // its radius
+    float tilt;   // the rings' tilt, radians
+    float lean;   // how flattened the rings look: their tip toward us
+};
+
+static Giant giantFor(float2 res) {
+    Giant g;
+    g.aspect = res.x / max(res.y, 1.0);
+    g.px = 2.0 / max(res.y, 1.0);
+    g.at = float2(g.aspect * 0.22, 0.02);
+    g.R = 0.5;
+    g.tilt = -0.32;
+    g.lean = 0.24;
+    return g;
+}
+
+// p in the rings' plane: x along them, y across, both in planet radii.
+static float2 ringSpace(float2 p, thread const Giant &g) {
+    float2 r = (p - g.at) / g.R;
+    float c = cos(-g.tilt), s = sin(-g.tilt);
+    return float2(r.x * c - r.y * s, r.x * s + r.y * c);
+}
+
+// The rings at a point of their plane (radius in planet radii): their
+// colour and how opaque they are there.
+static float4 ringAt(float rr) {
+    if (rr < 1.28 || rr > 2.35) return float4(0.0);
+    float bands = 0.55 + 0.45 * sin(rr * 46.0) * sin(rr * 13.0 + 1.0);
+    float gap = smoothstep(0.012, 0.0, abs(rr - 1.78)) + smoothstep(0.01, 0.0, abs(rr - 2.08)) * 0.8;
+    float a = bands * (1.0 - gap) * smoothstep(1.28, 1.36, rr) * smoothstep(2.35, 2.2, rr);
+    float3 c = mix(PEACH, LAV, smoothstep(1.4, 2.2, rr));
+    c = mix(c, ROSE, 0.35 * sin(rr * 7.0) * sin(rr * 7.0));
+    return float4(c, a * 0.75);
+}
+
+fragment float4 f_still(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]]) {
+    Giant g = giantFor(u.resolution);
+    float2 p = (in.uv - 0.5) * float2(g.aspect, 1.0) * 2.0;
+    float px = g.px;
+
+    // the dark, and a faint nebula behind it all
+    float3 col = mix(NIGHT, INDIGO * 0.5, exp(-length(p - g.at) * 0.9));
+    float neb = fbm(p * 1.2 + 3.0);
+    col += mix(PLUM, ROSE, fbm3(p * 2.0)) * smoothstep(0.55, 0.9, neb) * 0.12;
+    float clear = 1.0;
+
+    float2 rp = ringSpace(p, g);
+    // the rings' plane, seen at a slant: rr is how far out from the planet
+    float rr = length(float2(rp.x, rp.y / g.lean));
+    float4 ring = ringAt(rr);
+    float2 r = (p - g.at) / g.R;
+    float onDisc = smoothstep(1.0 + px / g.R, 1.0 - px / g.R, length(r));
+    bool near = rp.y < 0.0;     // the near half of the rings is below the middle
+    float3 L = normalize(float3(-0.62, 0.5, 0.6));
+
+    // the far half of the rings, behind the planet
+    if (!near && ring.a > 0.0) {
+        float lit = 0.55 + 0.45 * smoothstep(-1.0, 1.0, -rp.x);
+        col = mix(col, ring.rgb * lit, ring.a * (1.0 - onDisc));
+        clear *= 1.0 - ring.a * (1.0 - onDisc);
+    }
+
+    // the planet: bands under turbulence, lit from the upper left
+    if (onDisc > 0.0) {
+        float z = sqrt(max(1.0 - dot(r, r), 0.0));
+        float3 nrm = float3(r, z);
+        float diffuse = max(dot(nrm, L), 0.0);
+        float lat = ringSpace(p, g).y;
+        float turb = fbm(float2(rp.x * 2.0, lat * 6.0) + 5.0);
+        float b = sin(lat * 14.0 + turb * 3.0) * 0.5 + 0.5;
+        float3 bandCol = mix(PLUM * 1.2, LAV, b);
+        bandCol = mix(bandCol, ROSE, smoothstep(0.6, 0.9, fbm3(float2(rp.x * 3.0, lat * 11.0))) * 0.5);
+        float3 face = bandCol * (0.04 + 0.85 * diffuse);
+        // the dawn along its lit edge, the night fading into the dark
+        float rim = pow(1.0 - z, 3.0);
+        face += PEACH * rim * smoothstep(0.0, 0.5, diffuse) * 0.6;
+        face += LAV * rim * 0.12;
+        // the rings' shadow, a dark band across it just above the rings
+        float shadow = smoothstep(0.05, 0.0, abs(rp.y + 0.16 - rp.x * 0.05)) * smoothstep(0.2, 0.6, diffuse);
+        face *= 1.0 - 0.55 * shadow;
+        col = mix(col, face, onDisc);
+        clear *= 1.0 - onDisc;
+    }
+    // a thin atmosphere round the disc
+    float edge = abs(length(r) - 1.0);
+    col += mix(LAV, PEACH, smoothstep(0.0, 1.0, dot(normalize(r + 1e-4), normalize(L.xy)))) * exp(-edge * g.R / (px * 3.0)) * 0.35;
+
+    // the near half of the rings, over its face
+    if (near && ring.a > 0.0) {
+        float lit = 0.55 + 0.45 * smoothstep(-1.0, 1.0, -rp.x);
+        // the planet's shadow falls across the rings behind its night side
+        float shade = 1.0 - 0.7 * smoothstep(0.5, 1.0, rp.x) * step(abs(rp.y / g.lean), 1.1);
+        col = mix(col, ring.rgb * lit * shade, ring.a);
+        clear *= 1.0 - ring.a;
+    }
+
+    // a small moon to the left, lit the same way, and a smaller one far out
+    for (int i = 0; i < 2; i++) {
+        float2 mc = i == 0 ? float2(-g.aspect * 0.45, 0.42) : float2(-g.aspect * 0.08, -0.62);
+        float mr = i == 0 ? 0.055 : 0.025;
+        float2 mq = (p - mc) / mr;
+        float md = length(mq);
+        float disc = smoothstep(1.0 + px / mr, 1.0 - px / mr, md);
+        if (disc > 0.0) {
+            float mz = sqrt(max(1.0 - dot(mq, mq), 0.0));
+            float dif = max(dot(float3(mq, mz), L), 0.0);
+            float3 mcol = mix(INDIGO * 0.6, MOON * 0.9, dif) * (0.85 + 0.15 * fbm3(mq * 3.0 + float(i)));
+            col = mix(col, mcol, disc);
+            clear *= 1.0 - disc;
+        }
+        col += LAV * exp(-md * 0.9) * 0.02;
+    }
+    return float4(col, clear);
+}
+
+fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]],
+                       texture2d<float> still [[texture(0)]]) {
+    Giant g = giantFor(u.resolution);
+    float t = u.time;
+    float2 uv = in.uv;
+    float2 p = (uv - 0.5) * float2(g.aspect, 1.0) * 2.0;
+    float4 c = stillAt(p, g.aspect, still);
+    float3 col = c.rgb;
+    col += stars(p, g.px, t, 0.25) * c.a;
+    col += meteor(p, t, g.aspect, g.px, 26.0, -2.0) * c.a;
+    // a tiny moon creeping along its orbit in the rings' plane, hidden behind
+    // the planet when it passes
+    float ang = t * 0.05;
+    float2 orb = float2(cos(ang) * 2.75, sin(ang) * 2.75 * g.lean);
+    float cs = cos(g.tilt), sn = sin(g.tilt);
+    float2 at = g.at + float2(orb.x * cs - orb.y * sn, orb.x * sn + orb.y * cs) * g.R;
+    bool behind = sin(ang) > 0.0 && length((at - g.at) / g.R) < 1.0;
+    if (!behind) {
+        float d = length(p - at);
+        col = mix(col, MOON * 0.85, smoothstep(g.px * 2.2, g.px * 1.2, d));
+        col += LAV * exp(-d / (g.px * 4.0)) * 0.15;
+    }
+    return float4(finish(col, uv, u.resolution), 1.0);
+}
+"#),
+    ),
 ];
 
 /// Arcane's colour variants: the same astrolabe, recoloured. Each swaps the
@@ -4939,7 +5451,8 @@ pub fn builtin_source(name: &str) -> Option<&'static str> {
 pub fn builtin_fps(name: &str) -> Option<f64> {
     match name {
         // the stars twinkle, the water stirs, fireflies drift: 20 is plenty
-        "dusk" => Some(20.0),
+        "dusk" | "dusk-orbit" | "dusk-rings" => Some(20.0),
+        "dusk-nebula" => Some(15.0),
         // all but still
         "solitude" | "paper" | "moss" => Some(15.0),
         _ => None,
