@@ -2558,9 +2558,13 @@ fragment float4 f_main(VOut in [[stage_in]], constant Uniforms &u [[buffer(0)]])
         // what's on it, on the nearer ones, clear of the bite
         if (l > 0) {
             float inside = fill * smoothstep(0.0, 0.03, db) * (0.55 + 0.45 * depth);
-            float glow = 0.5 + 1.2 * prox + 1.4 * band;
-            float kind = hash21(id + 17.1 + fl);
-            col += slate_ink(x, b, kind, id + fl, aa * 0.9, t, gold, ember, silver, white) * inside * glow;
+            // (only on the glass: round it, where most of the pixels that
+            // get this far are, it would be multiplied away)
+            if (inside > 0.0) {
+                float glow = 0.5 + 1.2 * prox + 1.4 * band;
+                float kind = hash21(id + 17.1 + fl);
+                col += slate_ink(x, b, kind, id + fl, aa * 0.9, t, gold, ember, silver, white) * inside * glow;
+            }
         }
         // the hairline: moonlight, warming to gold where it faces the sun,
         // brightest along the top where the glass catches the sky
@@ -6179,8 +6183,10 @@ pub fn builtin_fps(name: &str) -> Option<f64> {
         // the stars twinkle, the water stirs, fireflies drift: 20 is plenty
         "dusk" | "dusk-orbit" | "dusk-rings" => Some(20.0),
         "dusk-nebula" => Some(15.0),
-        // totality, close up: the corona turns slowly
-        "eclipse-corona" => Some(24.0),
+        // totality, close up: the corona turns slowly (20, not 24: a rate
+        // that divides the display's, or frames alternate two and three
+        // refreshes)
+        "eclipse-corona" => Some(20.0),
         // all but still
         "solitude" | "paper" | "moss" => Some(15.0),
         _ => None,
@@ -6639,8 +6645,16 @@ impl PointerMap {
     }
 }
 
+/// What a render thread needs to know about its display.
+struct Display {
+    /// Its `CGDirectDisplayID`, for its refreshes.
+    id: u32,
+    /// Its place among the displays, for naming its pace log.
+    index: usize,
+}
+
 fn spawn_renderer(gpu: Arc<Gpu>, layer: LayerRef, size: [f64; 2], map: PointerMap, start: Instant,
-                  held: Arc<AtomicBool>, default_fps: f64) {
+                  start_host: f64, held: Arc<AtomicBool>, default_fps: f64, display: Display) {
     thread::spawn(move || {
         let layer = layer.get();
         let still = unsafe { still_texture(&gpu, size) };
@@ -6655,21 +6669,84 @@ fn spawn_renderer(gpu: Arc<Gpu>, layer: LayerRef, size: [f64; 2], map: PointerMa
             .and_then(|v| v.parse::<f64>().ok())
             .map(|v| v.clamp(5.0, 120.0))
             .unwrap_or(default_fps);
-        let period = std::time::Duration::from_secs_f64(1.0 / fps);
+        let period = 1.0 / fps;
+        // In step with the display (see vsync.rs), unless that can't be had
+        // or LWP_PACING=sleep asks for the old timer.
+        let mut vsync = match std::env::var("LWP_PACING").as_deref() {
+            Ok("sleep") => None,
+            _ => crate::vsync::Vsync::new(display.id),
+        };
+        let mode = if vsync.is_some() { "vsync" } else { "sleep" };
+        let mut pace = crate::vsync::PaceLog::new(display.index);
+        // frames in a row the window server never showed
+        let unshown = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let mut last_probe: Option<Instant> = None;
+        let mut last_out: Option<f64> = None;
         let mut next = Instant::now();
         // The pointer the shader sees eases after the real one, so a flick of
         // the mouse sweeps the colours instead of jumping them.
         let mut mouse = pointer().map(|at| map.locate(at)).unwrap_or([res[0] * 0.5, res[1] * 0.5]);
 
         while !SHOULD_QUIT.load(Ordering::SeqCst) {
-            let now = Instant::now();
-            if now < next {
-                thread::sleep(next - now);
+            // When this frame will be on screen: the refresh it is presented
+            // at, or (on the timer) as soon as it's drawn.
+            let at = match vsync.as_mut() {
+                Some(v) => {
+                    let Some(tick) = v.wait(std::time::Duration::from_millis(250)) else { continue };
+                    if !crate::vsync::due(last_out, tick.output, period, tick.refresh) {
+                        continue;
+                    }
+                    // a refresh that has already gone by (the thread was
+                    // late): wait for the next instead of drawing a frame
+                    // that would land a refresh after its time
+                    if tick.output < crate::vsync::host_now() + 0.002 {
+                        continue;
+                    }
+                    if let Some(p) = pace.as_mut() {
+                        p.set_refresh(tick.refresh);
+                    }
+                    last_out = Some(tick.output);
+                    // Aimed two refreshes past the one the link announces: from
+                    // here to the glass is ~40 ms (the GPU, then the window
+                    // server's composite), more while the window server is
+                    // busy. Aimed at the announced one a fifth of the frames
+                    // missed it and showed a refresh late, the next one a
+                    // refresh early — the stutter this is for; one past it
+                    // still lost a few in a hundred under load. Two past, all
+                    // land (LWP_PACE: 150 of 150 gaps exactly two refreshes at
+                    // 30 fps on 60 Hz, run after run, against a third of them
+                    // off on the old timer). A wallpaper can spare the 33 ms.
+                    Some((tick.output + 2.0 * tick.refresh, tick.refresh))
+                }
+                None => {
+                    let now = Instant::now();
+                    if now < next {
+                        thread::sleep(next - now);
+                    }
+                    next = (next + std::time::Duration::from_secs_f64(period)).max(Instant::now());
+                    None
+                }
+            };
+            if let Some(p) = pace.as_mut() {
+                p.maybe_report(mode);
             }
-            next = (next + period).max(Instant::now());
             // raised for a moment over the windows: keep the last frame
             if held.load(Ordering::SeqCst) {
                 continue;
+            }
+            // Nobody is seeing the frames — the screen locked, the display
+            // asleep, something opaque over all of it: the window server has
+            // let the last second's go by without showing one. Look in twice
+            // a second instead of drawing all of them; the first one shown
+            // brings the rest back. (The clock runs on regardless, so the
+            // picture comes back where it would have been. AppKit's occlusion
+            // state can't say this: for a window at the desktop's level it
+            // never reads visible.)
+            if unshown.load(Ordering::Relaxed) >= fps as u32 {
+                if last_probe.is_some_and(|p: Instant| p.elapsed().as_secs_f64() < 0.5) {
+                    continue;
+                }
+                last_probe = Some(Instant::now());
             }
             unsafe {
                 let Some(drawable) = layer.nextDrawable() else {
@@ -6683,7 +6760,15 @@ fn spawn_renderer(gpu: Arc<Gpu>, layer: LayerRef, size: [f64; 2], map: PointerMa
                     mouse[0] += (target[0] - mouse[0]) * ease;
                     mouse[1] += (target[1] - mouse[1]) * ease;
                 }
-                let mut uniforms = Uniforms::new(res, start.elapsed().as_secs_f32(), frame as f32, mouse);
+                // The shader's clock reads the moment the frame is seen, so
+                // its motion advances by exactly a frame each frame.
+                // (A drawable presented at a refresh reaches the glass on
+                // the one after: the window server composites it then.)
+                let time = match at {
+                    Some((at, refresh)) => (at + refresh - start_host) as f32,
+                    None => start.elapsed().as_secs_f32(),
+                };
+                let mut uniforms = Uniforms::new(res, time, frame as f32, mouse);
                 let [layer_no, cx, cy, hide, show, w, h] =
                     pull.for_display([map.frame.origin.x, map.frame.origin.y]);
                 uniforms.pull_layer = layer_no;
@@ -6697,9 +6782,36 @@ fn spawn_renderer(gpu: Arc<Gpu>, layer: LayerRef, size: [f64; 2], map: PointerMa
                 if redraw {
                     still_at = Some(Instant::now());
                 }
+                {
+                    let sink = pace.as_ref().map(|p| p.sink());
+                    let unshown = unshown.clone();
+                    let drawn = crate::vsync::host_now();
+                    let aim = at.map(|a| a.0).unwrap_or(0.0);
+                    let block = block2::RcBlock::new(move |d: std::ptr::NonNull<ProtocolObject<dyn MTLDrawable>>| {
+                        let t: f64 = msg_send![d.as_ref(), presentedTime];
+                        if t > 0.0 {
+                            unshown.store(0, Ordering::Relaxed);
+                        } else {
+                            unshown.fetch_add(1, Ordering::Relaxed);
+                        }
+                        if let Some(sink) = &sink {
+                            if let Ok(mut v) = sink.lock() {
+                                v.push([drawn, aim, t]);
+                            }
+                        }
+                    });
+                    let _: () = msg_send![&*drawable, addPresentedHandler: &*block];
+                }
                 match encode_frame(&gpu, &texture, &uniforms, still.as_deref(), redraw) {
                     Ok(cb) => {
-                        let _: () = msg_send![&*cb, presentDrawable: &*drawable];
+                        match at {
+                            Some((at, _)) => {
+                                let _: () = msg_send![&*cb, presentDrawable: &*drawable, atTime: at];
+                            }
+                            None => {
+                                let _: () = msg_send![&*cb, presentDrawable: &*drawable];
+                            }
+                        }
                         cb.commit();
                     }
                     Err(_) => break,
@@ -6710,10 +6822,21 @@ fn spawn_renderer(gpu: Arc<Gpu>, layer: LayerRef, size: [f64; 2], map: PointerMa
     });
 }
 
+/// A screen's `CGDirectDisplayID`.
+unsafe fn display_id(screen: &NSScreen) -> u32 {
+    let desc: Retained<objc2::runtime::AnyObject> = msg_send![screen, deviceDescription];
+    let key = NSString::from_str("NSScreenNumber");
+    let number: Option<Retained<objc2::runtime::AnyObject>> = msg_send![&*desc, objectForKey: &*key];
+    match number {
+        Some(n) => msg_send![&*n, unsignedIntValue],
+        None => 0,
+    }
+}
+
 pub fn run(source: &str, name: &str, _hide_icons: bool) -> Result<(), String> {
     unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
-        action.sa_sigaction = sigterm_handler as usize;
+        action.sa_sigaction = sigterm_handler as *const () as usize;
         action.sa_flags = libc::SA_SIGINFO;
         libc::sigaction(libc::SIGTERM, &action, std::ptr::null_mut());
     }
@@ -6750,24 +6873,41 @@ pub fn run(source: &str, name: &str, _hide_icons: bool) -> Result<(), String> {
     // The first screen is the main display, whose top edge Core Graphics
     // measures from.
     let main_height = screens.iter().next().map(|s| s.frame().size.height).unwrap_or(0.0);
-    for w in &windows {
+    let start_host = crate::vsync::host_now();
+    let ids: Vec<u32> = screens.iter().map(|s| unsafe { display_id(&s) }).collect();
+    for (index, w) in windows.iter().enumerate() {
         let map = PointerMap {
             frame: w.frame,
             main_height,
             scale: [w.size[0] / w.frame.size.width, w.size[1] / w.frame.size.height],
         };
-        spawn_renderer(gpu.clone(), LayerRef(w.layer.0.clone()), w.size, map, start, w.held.clone(),
-                       builtin_fps(name).unwrap_or(30.0));
+        spawn_renderer(gpu.clone(), LayerRef(w.layer.0.clone()), w.size, map, start, start_host, w.held.clone(),
+                       builtin_fps(name).unwrap_or(30.0), Display { id: ids.get(index).copied().unwrap_or(0), index });
     }
 
     let mut cover = Cover::new(windows.len());
     let displays: Vec<_> = screens.iter().map(|s| s.frame()).collect();
     let mut displays_checked = Instant::now();
     let run_loop = NSRunLoop::currentRunLoop();
+    // A cover request is waited on (kshell holds a workspace switch until
+    // it's carried out), so it must be seen at once — but looking for one
+    // every 4 ms kept the process waking 250 times a second for something
+    // that comes a few times a minute. The kernel says when the folder the
+    // requests are renamed into changes instead, and the run loop wakes for
+    // that; otherwise it turns over ten times a second for the rest.
+    let watch = unsafe { watch_folder("/tmp/lwp") };
+    let turn = if watch.is_some() { 0.1 } else { 0.004 };
+    let mode = unsafe { objc2_foundation::NSDefaultRunLoopMode };
     while !SHOULD_QUIT.load(Ordering::SeqCst) {
-        // Short turns: a cover request is waited on, and a stat is cheap.
-        let limit = NSDate::dateWithTimeIntervalSinceNow(0.004);
-        run_loop.runUntilDate(&limit);
+        let limit = NSDate::dateWithTimeIntervalSinceNow(turn);
+        // returns once something has been handled (the folder changing
+        // among them), or at the limit
+        let started = Instant::now();
+        let ran = run_loop.runMode_beforeDate(mode, &limit);
+        if !ran && started.elapsed().as_secs_f64() < turn * 0.5 {
+            // nothing to wait on at all: don't spin
+            thread::sleep(std::time::Duration::from_secs_f64(turn));
+        }
         unsafe { cover.poll(mtm, &windows) };
         if displays_checked.elapsed() >= std::time::Duration::from_secs(1) {
             displays_checked = Instant::now();
@@ -6787,6 +6927,48 @@ pub fn run(source: &str, name: &str, _hide_icons: bool) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[link(name = "System")]
+extern "C" {
+    static _dispatch_source_type_vnode: c_void;
+    static _dispatch_main_q: c_void;
+    fn dispatch_source_create(kind: *const c_void, handle: usize, mask: usize, queue: *const c_void) -> *mut c_void;
+    fn dispatch_source_set_event_handler(source: *mut c_void, handler: *const c_void);
+    fn dispatch_resume(object: *mut c_void);
+}
+
+/// A folder watched for entries coming and going, waking the main run loop
+/// each time. Kept for as long as the wallpaper runs.
+struct FolderWatch {
+    _source: *mut c_void,
+    _handler: block2::RcBlock<dyn Fn()>,
+}
+
+/// Wake the main run loop whenever an entry in `folder` is added, removed or
+/// renamed over — how kshell puts a cover request in place.
+unsafe fn watch_folder(folder: &str) -> Option<FolderWatch> {
+    let path = std::ffi::CString::new(folder).ok()?;
+    let fd = libc::open(path.as_ptr(), libc::O_EVTONLY);
+    if fd < 0 {
+        return None;
+    }
+    const DISPATCH_VNODE_WRITE: usize = 0x2;
+    let source = dispatch_source_create(
+        &_dispatch_source_type_vnode as *const c_void,
+        fd as usize,
+        DISPATCH_VNODE_WRITE,
+        &_dispatch_main_q as *const c_void,
+    );
+    if source.is_null() {
+        libc::close(fd);
+        return None;
+    }
+    // the handler only has to run: its running is what wakes the loop
+    let handler = block2::RcBlock::new(|| {});
+    dispatch_source_set_event_handler(source, &*handler as *const block2::DynBlock<dyn Fn()> as *const c_void);
+    dispatch_resume(source);
+    Some(FolderWatch { _source: source, _handler: handler })
 }
 
 /// The displays changed — one plugged in or out, or rearranged: start again

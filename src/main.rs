@@ -9,6 +9,7 @@ use std::time::Duration;
 
 mod tui;
 mod shader;
+mod vsync;
 mod wallpaper;
 
 // ---- state ----------------------------------------------------------------

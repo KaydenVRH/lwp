@@ -24,3 +24,4 @@ crossterm = "0.29"
 objc2-metal = { version = "0.3", features = ["MTLDevice","MTLCommandQueue","MTLLibrary","MTLRenderPipeline","MTLCommandBuffer","MTLRenderCommandEncoder","MTLTexture","MTLRenderPass","MTLDrawable","MTLTypes"] }
 objc2-quartz-core = { version = "0.3", features = ["CAMetalLayer"] }
 objc2-core-foundation = "0.3"
+block2 = "0.6"

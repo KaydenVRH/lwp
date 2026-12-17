@@ -56,6 +56,16 @@ point; `LWP_SHADER_FPS` and `LWP_SHADER_SCALE=2` (full Retina) change that.
 `lwp shader-check --builtin <name> --size 1470x956 --bench 120` reports what a
 frame costs.
 
+Frames are timed by the display, not a timer: each display's refreshes
+(`CVDisplayLink`) say when a frame will be seen, the shader's clock reads that
+moment, and the frame is presented at it — so at 30 fps on a 60 Hz panel every
+frame stays up for exactly two refreshes, where a sleeping timer drifting
+against the display showed a third of them for one or three. While nobody can
+see the frames (the screen locked, the display asleep) it only looks in twice a
+second. `LWP_PACE=1` writes how the last five seconds went to
+`/tmp/lwp/pace-<display>` (`gaps_in_refreshes=2:150` is perfect);
+`LWP_PACING=sleep` brings the old timer back to compare.
+
 ![All the built-in shaders](docs/media/shaders.jpg)
 
 | Built-in | |
